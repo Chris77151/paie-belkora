@@ -13,7 +13,8 @@
  *   - Colonne CIN VIERGE → aucun CIN renseigné. « H / F » = code de paie (Cat.).
  *   - Sections « OUVRIERS D » / « OUVRIERS N.D » reprises en note, NON interprétées.
  *
- * HYPOTHÈSES EXPLICITES : mois 10/2026 (fiche « -10- », payée le 05/10/2026) ;
+ * HYPOTHÈSES EXPLICITES : rattachement 09/2026 Q2 — la quinzaine 20/09–03/10/2026
+ * EST la Q2 de septembre (référentiel QUINZAINES_REELLES) ;
  * embauche 20/09/2026, CDD ; taux prérempli SMIG (le réel payé vit dans le versement).
  *
  * Idempotent : rejoué sans doublon ; ignore les déjà immatriculés CNSS (paie normale).
@@ -21,11 +22,13 @@
 import type { AppState, Employee } from "@/data/types";
 import { getParams } from "./params";
 import { buildPayment, type NonDeclarePayment } from "./non-declares";
+import { ndMatchKey } from "./employee-dedupe";
 
 export const CHAKIR_FICHE_REF = "12/EM-2026-10-CHAKIR";
 export const CHAKIR_YEAR = 2026;
-// OCTOBRE : fiche numérotée « -10- », payée le 05/10/2026 (quinzaine 20/09–03/10).
-export const CHAKIR_MONTH = 10;
+// SEPTEMBRE Q2 : quinzaine 20/09–03/10 rattachée au mois 09/2026
+// (référentiel QUINZAINES_REELLES ; paiement 05/10/2026, période exacte en note).
+export const CHAKIR_MONTH = 9;
 export const CHAKIR_SITE = "Kénitra";
 export const CHAKIR_PAID_AT = "2026-10-05";
 
@@ -119,9 +122,10 @@ export function ensureFicheEmargementChakir(s: AppState): ChakirImportSummary {
     paymentsAdded: 0, paymentsSkippedDeclared: 0, totalNet: 0,
   };
   const employees: Employee[] = (s.employees = s.employees ?? []);
-  // Correction mois 09→10/2026 : purge des versements de septembre avant réimport.
+  // Correction 10→09/2026 : purge des versements d'octobre (ancien rattachement)
+  // avant réimport en septembre, mois de la quinzaine 20/09–03/10.
   s.nonDeclarePayments = (s.nonDeclarePayments ?? []).filter(
-    (x) => !(x.created_by === `import-fiche-${CHAKIR_FICHE_REF}` && x.month === 9 && x.year === CHAKIR_YEAR),
+    (x) => !(x.created_by === `import-fiche-${CHAKIR_FICHE_REF}` && x.month === 10 && x.year === CHAKIR_YEAR),
   );
   const payments: NonDeclarePayment[] = s.nonDeclarePayments;
 
@@ -133,7 +137,7 @@ export function ensureFicheEmargementChakir(s: AppState): ChakirImportSummary {
 
   const p = getParams(CHAKIR_YEAR);
   const hourlyRate = p.smigHourly; // préremplissage SMIG, comme la création manuelle
-  const keyOf = (name: string): string => `${firmId}::${norm(name)}`;
+  const keyOf = (name: string): string => ndMatchKey(firmId, name);
 
   const byKey = new Map(
     employees.filter((e) => e.firm_id === firmId).map((e) => [keyOf(`${e.first_name} ${e.last_name}`), e]),
@@ -144,7 +148,8 @@ export function ensureFicheEmargementChakir(s: AppState): ChakirImportSummary {
     const nn = String(i + 1).padStart(2, "0");
     const tokens = row.name.trim().split(/\s+/);
     const firstName = tokens[0] ?? row.name;
-    const lastName = tokens.slice(1).join(" ") || "—";
+    // Nom de famille inconnu : laissé VIDE (jamais de placeholder qui casserait l'appariement).
+    const lastName = tokens.slice(1).join(" ");
 
     let emp = byKey.get(keyOf(row.name));
     if (!emp) {
@@ -176,7 +181,7 @@ export function ensureFicheEmargementChakir(s: AppState): ChakirImportSummary {
       return;
     }
 
-    const payId = `ndp-ch-2026-10-${nn}`;
+    const payId = `ndp-ch-2026-09-${nn}`;
     if (paymentIds.has(payId)) return;
     const pay = buildPayment({
       id: payId,
@@ -184,12 +189,14 @@ export function ensureFicheEmargementChakir(s: AppState): ChakirImportSummary {
       employee_id: emp.id,
       year: CHAKIR_YEAR,
       month: CHAKIR_MONTH,
+      quinzaine: "Q2",
+      periode: "du 20/09/2026 au 03/10/2026",
       jours: row.jours,
       brut_verse: row.montantDu,
       avance_deduite: row.avance,
       mode: "especes",
       section: row.section,
-      note: `Fiche ${CHAKIR_FICHE_REF} — ${row.section} — quinzaine 20/09/2026–03/10/2026 (payé le 05/10/2026, enregistré en 10/2026) — Cat. ${row.cat} — ${CHAKIR_SITE} (chantier non renseigné sur la fiche)`,
+      note: `Fiche ${CHAKIR_FICHE_REF} — ${row.section} — quinzaine 20/09/2026–03/10/2026, Q2 septembre (payé le 05/10/2026, enregistré en 09/2026) — Cat. ${row.cat} — ${CHAKIR_SITE} (chantier non renseigné sur la fiche)`,
       created_at: `${CHAKIR_PAID_AT}T00:00:00.000Z`,
       created_by: `import-fiche-${CHAKIR_FICHE_REF}`,
     });

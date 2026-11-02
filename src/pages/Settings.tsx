@@ -36,6 +36,7 @@ import {
   subscribeSync, getSyncStatus, getSyncError, hydrateFromRemote, type SyncStatus,
 } from "@/data/store";
 import { buildBackupZip } from "@/lib/backup-zip";
+import { isQuarterlyBackupDue, markBackupDone, quarterLabel, readBackupMeta, nextQuarterStart, type BackupMeta } from "@/lib/backup-schedule";
 import {
   getSupabaseConfig, setSupabaseConfig, testConnection, SUPABASE_SQL,
   isSupabaseConfigured, type SupabaseConfig,
@@ -66,6 +67,7 @@ import { paletteForFirm, dominantColorFromImage, DEFAULT_PALETTE } from "@/lib/b
 import { getParams, AVAILABLE_YEARS } from "@/lib/params";
 import { firmDescriptor, firmLegalLine } from "@/lib/firm-legal";
 import { hashPin, isValidPin } from "@/lib/pin";
+import { cnssRefusalKey } from "@/lib/cnss-utils";
 import { MIYA_RH_LATEX_TEMPLATE } from "@/data/seed";
 import type { AppRole, Employee, Firm, Regime } from "@/data/types";
 
@@ -106,7 +108,14 @@ export default function Settings() {
 
   const logoInput = useRef<HTMLInputElement>(null);
 
+  // N° d'affiliation CNSS : format réel exigé (7 chiffres) — un contenu non
+  // conforme REFUSE l'enregistrement (le champ ne laisse rien passer d'invalide).
+  const [firmMsg, setFirmMsg] = useState<string | null>(null);
+  const affRefused = cnssRefusalKey("affiliation", draft.cnss_affiliation);
   function saveFirm() {
+    const refused = cnssRefusalKey("affiliation", draft.cnss_affiliation);
+    if (refused) { setFirmMsg(t(refused)); return; }
+    setFirmMsg(null);
     actions.upsertFirm(draft);
   }
 
@@ -344,10 +353,11 @@ export default function Settings() {
             <Field label={t("set.firm.rcCity")}>
               <Input value={draft.rc_city ?? ""} onChange={(e) => patch("rc_city", e.target.value)} placeholder="Ex. Marrakech" />
             </Field>
-            <Field label={t("set.firm.cnss")}>
+            <Field label={t("set.firm.cnss")} hint={affRefused ? t(affRefused) : t("set.firm.cnss.format")}>
               <Input
                 value={draft.cnss_affiliation ?? ""}
                 onChange={(e) => patch("cnss_affiliation", e.target.value)}
+                placeholder="Ex. 9829609"
               />
             </Field>
             <Field label={t("emp.phone")}>
@@ -411,6 +421,12 @@ export default function Settings() {
               <div className="mt-1 text-xs text-warning">Aucune mention légale renseignée — les documents afficheront un en-tête incomplet.</div>
             )}
           </div>
+
+          {firmMsg && (
+            <p className="mt-4 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
+              {firmMsg} Enregistrement impossible tant que le N° d'affiliation n'est pas corrigé (ou vidé).
+            </p>
+          )}
 
           <div className="mt-5">
             <Button onClick={saveFirm}>
@@ -1572,8 +1588,16 @@ function BackupCard() {
   const [withUsers, setWithUsers] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [meta, setMeta] = useState<BackupMeta>({});
+  const [due, setDue] = useState(false);
 
-  async function run() {
+  useEffect(() => {
+    const m = readBackupMeta();
+    setMeta(m);
+    setDue(isQuarterlyBackupDue(m.last_at, new Date()));
+  }, []);
+
+  async function run(origin: "auto" | "volonte") {
     setMsg(null);
     if (!withPdf && !withExcel && !withJson) {
       setMsg({ ok: false, text: "Cochez au moins un format (PDF, Excel ou JSON)." });
@@ -1600,9 +1624,12 @@ function BackupCard() {
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 30_000);
       const sizeMo = (blob.size / 1_048_576).toFixed(2);
+      const m = markBackupDone(origin, new Date());
+      setMeta(m);
+      setDue(false);
       setMsg({
         ok: true,
-        text: `Sauvegarde ${filename} téléchargée (${sizeMo} Mo, ${manifest.files.length} fichiers). ${manifest.missingBinaries.length ? `${manifest.missingBinaries.length} binaire(s) absent(s) de ce poste (voir manifest).` : "Binaires locaux inclus."}`,
+        text: `Sauvegarde ${origin === "auto" ? "trimestrielle" : "à volonté"} ${filename} téléchargée (${sizeMo} Mo, ${manifest.files.length} fichiers, trimestre ${m.last_quarter}). ${manifest.missingBinaries.length ? `${manifest.missingBinaries.length} binaire(s) absent(s) de ce poste (voir manifest).` : "Binaires locaux inclus."}`,
       });
     } catch (e) {
       setMsg({ ok: false, text: `Échec de la sauvegarde : ${(e as Error).message}` });
@@ -1611,25 +1638,43 @@ function BackupCard() {
     }
   }
 
+  const nextDue = nextQuarterStart(new Date()).toLocaleDateString("fr-FR");
+  const currentQ = quarterLabel(new Date());
   return (
     <Card className="mb-6">
       <CardHeader>
         <CardTitle>
           <span className="inline-flex items-center gap-2">
             <DatabaseBackup size={16} className="text-primary" />
-            Sauvegarde complète (ZIP organisé)
+            Sauvegarde réelle (ZIP) — trimestrielle auto + à volonté
           </span>
         </CardTitle>
       </CardHeader>
       <CardContent>
+        <div className={`mb-3 rounded-md border px-3 py-2 text-[13px] ${due ? "border-amber-500 bg-amber-50 text-amber-900" : "border-green-600 bg-green-50 text-green-900"}`}>
+          {meta.last_at ? (
+            <>Dernière sauvegarde : <b>{new Date(meta.last_at).toLocaleString("fr-FR")}</b> (trimestre {meta.last_quarter}, origine {meta.last_origin === "auto" ? "trimestrielle" : "à volonté"}).</>
+          ) : (
+            <>Aucune sauvegarde ZIP enregistrée sur ce poste.</>
+          )}{" "}
+          {due ? (
+            <>Trimestre courant <b>{currentQ}</b> non sauvegardé — <b>sauvegarde trimestrielle DUE</b>. Prochaine échéance : {nextDue}.</>
+          ) : (
+            <>Trimestre courant <b>{currentQ}</b> couvert. Prochaine échéance : {nextDue}.</>
+          )}
+        </div>
         <p className="mb-3 text-[13px] text-muted-foreground">
-          Exporte toute la base locale dans un <b className="text-foreground">fichier ZIP</b> organisé en
-          sous-dossiers <code className="font-mono">01_Societes … 99_Brut</code>, chacun en{" "}
+          Exporte les <b className="text-foreground">vraies données pertinentes</b> dans un <b className="text-foreground">ZIP</b> :{" "}
+          sociétés (ICE/IF/RC/effectif), salariés (contrat, exonération ANAPEC, taux, sortie+motif),{" "}
+          <b>bulletins valorisés</b> (Brut → SBI → CNSS/AMO → IR → Net → coût employeur, montants figés),{" "}
+          avances/acomptes, accidents, clôtures + <b>lignes d'écritures</b> (débit=crédit), journal + demandes 48 h,{" "}
+          pièces + émargements, versements non-déclarés (interne), risques. Chaque dossier en{" "}
           <span className="inline-flex items-center gap-1"><FileText size={13} /> PDF</span>,{" "}
           <span className="inline-flex items-center gap-1"><FileSpreadsheet size={13} /> Excel</span> et{" "}
           <span className="inline-flex items-center gap-1"><FileDown size={13} /> JSON</span>.
           Le dossier <code className="font-mono">99_Brut/AppState.json</code> permet la restauration.
           Les pièces jointes ne sont embarquées que si elles sont <b>présentes sur ce poste</b> (IndexedDB local).
+          Rythme : <b>1 fois par trimestre</b> (T1–T4) + <b>à volonté</b> avant clôture/migration.
         </p>
         <div className="mb-3 flex flex-wrap items-center gap-4 text-sm">
           <label className="flex items-center gap-2">
@@ -1661,9 +1706,13 @@ function BackupCard() {
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button onClick={() => void run()} disabled={busy}>
+          <Button onClick={() => void run("auto")} disabled={busy} title="Sauvegarde du trimestre courant (rythme trimestriel)">
             {busy ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
-            {busy ? "Construction du ZIP…" : "Télécharger la sauvegarde ZIP"}
+            {busy ? "Construction du ZIP…" : `Sauvegarde trimestrielle (${currentQ})`}
+          </Button>
+          <Button variant="outline" onClick={() => void run("volonte")} disabled={busy} title="Sauvegarde immédiate à volonté (avant clôture, migration, dépôt sensible)">
+            {busy ? <Loader2 size={16} className="animate-spin" /> : <History size={16} />}
+            {busy ? "Construction du ZIP…" : "Sauvegarde à volonté"}
           </Button>
           {msg && <span className={`text-xs ${msg.ok ? "text-success" : "text-destructive"}`}>{msg.text}</span>}
         </div>

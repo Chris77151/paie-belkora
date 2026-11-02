@@ -15,6 +15,7 @@ import {
   Plus,
   Receipt,
   Trash2,
+  Upload,
   UserX,
 } from "@/components/icons";
 import { useEffect, useMemo, useState } from "react";
@@ -32,13 +33,18 @@ import {
 import { mad } from "@/lib/format";
 import { YearSelect } from "@/components/YearSelect";
 import {
-  buildPayment, isNonDeclare, nonDeclaresOfFirm, paymentsOfNonDeclares,
-  paymentPeriodLabel, quinzaineLabel, totalsByFirm, totalsOf, yearlyTotal,
+  buildPayment, exactPeriodeLabel, isNonDeclare, nonDeclaresOfFirm, paymentsOfNonDeclares,
+  paymentPeriodLabel, periodOptionsFor, quinzaineLabel, resolveFicheQuinzaineAvecAttestation, totalsByFirm, totalsOf,
+  versementDansPeriode, yearlyTotal,
 } from "@/lib/non-declares";
 import { PayrollAttachmentsPanel } from "@/components/PayrollAttachmentsPanel";
+import { CaisseBilanCard, SortiesStcCard } from "@/components/CaisseBilanCard";
+import PointageImportDialog, { type PrefillVersement } from "@/components/PointageImportDialog";
 import {
   NON_DECLARE_MENTION, downloadPeriodCsv, downloadPeriodXlsx, downloadReceiptPdf,
 } from "@/lib/non-declares-export";
+import { buildMonthlyReport, exportMonthlyReportPdf, exportMonthlyReportXlsx } from "@/lib/non-declares-report";
+import { joursTauxSuspect, tauxJournalierImplicite } from "@/lib/pointage-kenitra";
 import {
   buildEmargementLines, defaultEmargementNumero, downloadEmargementPdf,
 } from "@/lib/emargement-export";
@@ -64,21 +70,25 @@ export default function NonDeclares() {
   const [mode, setMode] = useState<"especes" | "virement" | "cheque">("especes");
   const [section, setSection] = useState("OUVRIERS");
   const [note, setNote] = useState("");
-  // Période suivie : mois entier ou quinzaine Q1 (1–15) / Q2 (16–fin) — TOUJOURS précisée.
-  const [qFilter, setQFilter] = useState<"all" | "Q1" | "Q2">("all");
+  // Période suivie : options CONSTRUITES depuis les versements du mois
+  // (périodes exactes des fiches importées, puis Q1/Q2 civiles en repli).
+  const [qFilter, setQFilter] = useState<string>("all");
   const [qSaisie, setQSaisie] = useState<"mois" | "Q1" | "Q2">("mois");
 
   // Fiche d'émargement exportable — mêmes mentions que le modèle remis.
   const [ficheNo, setFicheNo] = useState("");
   const [quinzaine, setQuinzaine] = useState("");
+  // Toute frappe dans le champ période est une ATTESTATION de l'employeur (période
+  // exacte recopiée depuis sa fiche) : elle est respectée telle quelle et n'est plus
+  // écrasée par le pré-remplissage. Réarmé à chaque changement de périmètre.
+  const [quinzaineTouched, setQuinzaineTouched] = useState(false);
   const [chantier, setChantier] = useState("");
   const [lieu, setLieu] = useState("");
   const [datePaiement, setDatePaiement] = useState(() => new Date().toISOString().slice(0, 10));
   useEffect(() => {
     setFicheNo(defaultEmargementNumero(firm, year, month));
     setLieu(firm.city ?? "");
-    if (qFilter !== "all") setQuinzaine(quinzaineLabel(year, month, qFilter));
-  }, [firm, year, month, qFilter]);
+  }, [firm, year, month]);
 
   // Saisie directe d'un salarié non déclaré (sans N° CNSS — il reste donc ici).
   const [firstName, setFirstName] = useState("");
@@ -91,6 +101,32 @@ export default function NonDeclares() {
   const [salaryTouched, setSalaryTouched] = useState(false);
   const [pinOpen, setPinOpen] = useState(false);
   const pinConfigured = !!firm.validation_pin_hash;
+  // Import pointage (PDF / Excel / CSV) : analyse profonde + pré-remplissage + preuve archivée.
+  const [importOpen, setImportOpen] = useState(false);
+  // Retour du pré-remplissage : salarié introuvable → message (jamais de création silencieuse).
+  const [prefillInfo, setPrefillInfo] = useState("");
+
+  /** Reporte une ligne analysée du pointage dans « Saisir un versement ». */
+  function handlePrefill(v: PrefillVersement) {
+    if (v.firmId !== firm.id) actions.setCurrentFirm(v.firmId);
+    setYear(v.year);
+    setMonth(v.month);
+    setQSaisie(v.quinzaine);
+    if (v.employeeId) {
+      setEmpId(v.employeeId);
+      setPrefillInfo("");
+    } else {
+      setEmpId("");
+      setPrefillInfo(
+        `« ${v.employeeName} » (ligne pointage ${v.jours} j → ${v.brut} DH) : aucun salarié sans CNSS de ce nom — créez-le dans « Saisir un salarié non déclaré », puis reprenez la ligne. Jours, brut, avance et section sont déjà reportés.`,
+      );
+    }
+    setJours(v.jours);
+    setBrut(v.brut);
+    setAvance(v.avance);
+    setSection(v.section || "OUVRIERS");
+    setNote(`Pointage ${v.periode} — ${v.section} — Cat. ${v.cat} — ${v.jours} j → ${v.brut} DH`);
+  }
 
   const legalHours = getParams(new Date().getFullYear()).legalMonthlyHours;
   const smigMonthly = Math.round(
@@ -111,14 +147,23 @@ export default function NonDeclares() {
   // Périmètre du PROCESSUS : seuls les versements des salariés encore sans CNSS.
   // Un régularisé quitte complètement ce volet (son historique reste conservé).
   const pays = useMemo(() => paymentsOfNonDeclares(s, firm.id, year, month), [s, firm.id, year, month]);
-  // Filtre quinzaine : mouvements et fiche suivent la période affichée, totaux restent mensuels.
+  // Options DÉDUITES des versements du mois : périodes exactes des fiches
+  // réellement importées d'abord, Q1/Q2 civiles en repli (saisies taguées,
+  // chevauchements). Ajouter une fiche = ajouter automatiquement son option.
+  const qOptions = useMemo(() => periodOptionsFor(pays, year, month), [pays, year, month]);
+  // Clé inconnue (changement de mois/entité) → repli sûr sur « Mois entier ».
+  const qActive = qOptions.some((o) => o.key === qFilter) ? qFilter : "all";
+  // Filtre période : mouvements et fiche suivent la période affichée, totaux restent mensuels.
+  // Un versement sans tag mais avec période exacte à cheval (ex. Kenitra 04/10–17/10)
+  // apparaît sous chaque quinzaine qu'il chevauche réellement — jamais masqué.
+  // Un versement sans tag ni période lisible n'apparaît QUE sous « Mois entier ».
   const paysFiltres = useMemo(
-    () => (qFilter === "all" ? pays : pays.filter((p) => (p.quinzaine ?? "") === qFilter)),
-    [pays, qFilter],
+    () => pays.filter((p) => versementDansPeriode(p, year, month, qActive)),
+    [pays, qActive, year, month],
   );
-  const periodTitle = qFilter === "all"
+  const periodTitle = qActive === "all"
     ? `${String(month).padStart(2, "0")}/${year} (mois entier)`
-    : `${String(month).padStart(2, "0")}/${year} · ${qFilter} — ${quinzaineLabel(year, month, qFilter)}`;
+    : (qOptions.find((o) => o.key === qActive)?.label ?? `${String(month).padStart(2, "0")}/${year}`);
   const rows = useMemo(() => {
     const byId = new Map(employeesOfFirm(s, firm.id).map((e) => [e.id, e]));
     return paysFiltres
@@ -176,12 +221,30 @@ export default function NonDeclares() {
     setEmpId(""); setNote("");
   }
 
+  // Période EXACTE portée par les versements affichés (fiche source fait foi).
+  // C'est ELLE — et jamais un libellé générique — qui pré-remplit le champ
+  // « Période (quinzaine) » de la fiche : les quinzaines réelles ne sont pas des
+  // demi-mois civils (ex. octobre Q1 = 04–17/10, pas 01–15/10).
+  // EXCEPTION : si l'employeur a explicitement saisi la période (attestation),
+  // sa frappe est respectée et n'est plus écrasée (ex. « du 01/10/2026 au
+  // 15/10/2026 » recopié depuis sa fiche → la fiche l'imprime tel quel).
+  const exactPeriode = useMemo(() => exactPeriodeLabel(paysFiltres), [paysFiltres]);
+  useEffect(() => {
+    setQuinzaineTouched(false);
+  }, [firm.id, year, month, qFilter]);
+  useEffect(() => {
+    if (quinzaineTouched) return;
+    if (qFilter === "all") return;
+    if (exactPeriode) setQuinzaine(exactPeriode);
+    else setQuinzaine("");
+  }, [exactPeriode, year, month, qFilter, quinzaineTouched]);
+
   function onEmargement() {
     const emps = employeesOfFirm(s, firm.id);
     const lines = buildEmargementLines(emps, paysFiltres);
     void downloadEmargementPdf({
       firm, numero: ficheNo.trim() || defaultEmargementNumero(firm, year, month),
-      quinzaine: quinzaine.trim() || (qFilter === "all" ? "" : quinzaineLabel(year, month, qFilter)),
+      quinzaine: resolveFicheQuinzaineAvecAttestation(quinzaine, "", exactPeriode, quinzaineTouched),
       chantier: chantier.trim(), lieu: lieu.trim(),
       datePaiement, year, month, lines,
     });
@@ -198,6 +261,23 @@ export default function NonDeclares() {
         </Button>
         <Button variant="outline" onClick={() => downloadPeriodXlsx(firm, rows, year, month, byFirm)}>
           <FileSpreadsheet size={16} /> Excel
+        </Button>
+        <Button
+          variant="sage"
+          onClick={() => exportMonthlyReportXlsx(buildMonthlyReport(s, firm.id, year, month))}
+          title="Rapport mensuel complet : synthèse, versements tracés, caisse, écarts et sorties (Excel multi-onglets)"
+        >
+          <FileSpreadsheet size={16} /> Rapport Excel
+        </Button>
+        <Button
+          variant="outline"
+          onClick={() => void exportMonthlyReportPdf(buildMonthlyReport(s, firm.id, year, month), firm)}
+          title="Rapport mensuel complet en PDF : synthèse, détail, rapprochement, écarts, sorties"
+        >
+          <FileDown size={16} /> Rapport PDF
+        </Button>
+        <Button onClick={() => setImportOpen(true)} disabled={!canEdit} title={canEdit ? "Importer un pointage Google Sheets (PDF / Excel / CSV) : analyse en profondeur + pré-remplissage + preuve archivée" : "Lecture seule : import désactivé."}>
+          <Upload size={16} /> Import pointage
         </Button>
       </PageHeader>
 
@@ -224,11 +304,13 @@ export default function NonDeclares() {
         <Field label="Recherche">
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Nom, matricule, CIN…" className="w-full sm:w-64" />
         </Field>
-        <Field label="Période (quinzaines)">
-          <Select value={qFilter} onChange={(e) => setQFilter(e.target.value as typeof qFilter)} className="w-full sm:w-64">
-            <option value="all">Mois entier — Q1 + Q2</option>
-            <option value="Q1">Q1 — {quinzaineLabel(year, month, "Q1")}</option>
-            <option value="Q2">Q2 — {quinzaineLabel(year, month, "Q2")}</option>
+        <Field label="Période (fiches du mois)" hint="Mois entier + Q1/Q2 réelles du mois ; périodes exactes hors référentiel le cas échéant.">
+          <Select value={qActive} onChange={(e) => setQFilter(e.target.value)} className="w-full sm:w-80">
+            {qOptions.map((o) => (
+              <option key={o.key} value={o.key}>
+                {o.label}
+              </option>
+            ))}
           </Select>
         </Field>
       </div>
@@ -239,6 +321,9 @@ export default function NonDeclares() {
         <Kpi label="Brut versé (mois)" value={mad(tot.brut)} sub={`Avances déduites : ${mad(tot.avances)}`} />
         <Kpi label="Cumul annuel entité" value={mad(totYear.net)} sub={`${totYear.count} versement(s) en ${year}`} accent="sage" />
       </div>
+
+      <CaisseBilanCard firmId={firm.id} year={year} month={month} />
+      <SortiesStcCard firmId={firm.id} year={year} month={month} />
 
       <Card className="mb-6">
         <CardHeader><CardTitle>Salariés suivis ici — {filtered.length}</CardTitle></CardHeader>
@@ -313,14 +398,27 @@ export default function NonDeclares() {
       )}
 
       <Card className="mb-6">
-        <CardHeader><CardTitle>Saisir un versement — {periodTitle}</CardTitle></CardHeader>
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle>Saisir un versement — {periodTitle}</CardTitle>
+            <Button variant="outline" onClick={() => setImportOpen(true)} disabled={!canEdit} title={canEdit ? "Importer la fiche de pointage (PDF / Excel / CSV) : chaque ligne est analysée (jours, taux par section, période, entité) puis reportée ici champ par champ — aucun champ rempli sans verdict explicite" : "Lecture seule : import désactivé."}>
+              <Upload size={16} /> Importer PDF / Excel
+            </Button>
+          </div>
+        </CardHeader>
         <CardContent>
+          <p className="mb-3 text-xs text-muted-foreground">
+            Saisie manuelle <b>ou</b> importée : « Importer PDF / Excel » analyse la fiche de pointage
+            en profondeur (période exacte → année/mois/quinzaine, entité, jours × taux de la section)
+            et reporte chaque ligne ici — salarié, jours, brut, avance, section et note.
+          </p>
+          {prefillInfo && <p className="mb-3 rounded-md border border-warning/40 bg-warning/5 p-2.5 text-xs">{prefillInfo}</p>}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
             <Field label="Quinzaine" hint={qSaisie === "mois" ? "Mois entier" : quinzaineLabel(year, month, qSaisie)}>
               <Select value={qSaisie} onChange={(e) => setQSaisie(e.target.value as typeof qSaisie)} disabled={!canEdit}>
                 <option value="mois">Mois entier</option>
-                <option value="Q1">Q1 (1–15)</option>
-                <option value="Q2">Q2 (16–fin)</option>
+                <option value="Q1">Q1 — {quinzaineLabel(year, month, "Q1")}</option>
+                <option value="Q2">Q2 — {quinzaineLabel(year, month, "Q2")}</option>
               </Select>
             </Field>
             <Field label="Salarié (sans CNSS)">
@@ -342,6 +440,12 @@ export default function NonDeclares() {
             <Field label="Note"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optionnel" disabled={!canEdit} /></Field>
             <Field label="Section / équipe" hint="Reprise telle quelle sur la fiche d'émargement."><Input value={section} onChange={(e) => setSection(e.target.value)} placeholder="OUVRIERS" disabled={!canEdit} /></Field>
           </div>
+          {joursTauxSuspect(brut, jours) && (
+            <p className="mt-2 text-xs text-warning">
+              Taux implicite ≈ {tauxJournalierImplicite(brut, jours) ?? "—"} DH/jour (grille 80/125/135/150/200) :
+              vérifiez les Jours — une case journalière (ex. 1,2) prise pour le total fausse tout le rapport.
+            </p>
+          )}
           <div className="mt-3 flex items-center gap-3">
             <Button onClick={onAdd} disabled={!canEdit || !empId}>Ajouter le versement (net auto : {mad(Math.max(0, brut - avance))})</Button>
             {!canEdit && <span className="text-xs text-muted-foreground">Lecture seule : saisie désactivée.</span>}
@@ -365,7 +469,7 @@ export default function NonDeclares() {
                 <Td>{pay.mode}</Td>
                 <Td><Button size="sm" variant="outline" onClick={() => void downloadReceiptPdf(firm, emp, pay, {
                   numero: ficheNo.trim() || defaultEmargementNumero(firm, year, month),
-                  quinzaine: quinzaine.trim(), chantier: chantier.trim(),
+                  quinzaine: resolveFicheQuinzaineAvecAttestation(quinzaine, pay.periode, exactPeriode, quinzaineTouched), chantier: chantier.trim(),
                   lieu: lieu.trim(), datePaiement,
                 })}><Receipt size={14} /> Reçu</Button></Td>
                 <Td>{canEdit && (<Button size="sm" variant="ghost" onClick={() => actions.removeNonDeclarePayment(pay.id)} title="Supprimer"><Trash2 size={14} /></Button>)}</Td>
@@ -393,7 +497,7 @@ export default function NonDeclares() {
           </p>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <Field label="N° fiche"><Input value={ficheNo} onChange={(e) => setFicheNo(e.target.value)} /></Field>
-            <Field label="Période (quinzaine)"><Input value={quinzaine} onChange={(e) => setQuinzaine(e.target.value)} placeholder="du 20/09/2026 au 03/10/2026" /></Field>
+            <Field label="Période (quinzaine)" hint="Pré-rempli par la période exacte des versements ; votre frappe est une attestation respectée telle quelle (ex. du 04/10/2026 au 17/10/2026)."><Input value={quinzaine} onChange={(e) => { setQuinzaine(e.target.value); setQuinzaineTouched(true); }} placeholder="du 04/10/2026 au 17/10/2026" /></Field>
             <Field label="Chantier"><Input value={chantier} onChange={(e) => setChantier(e.target.value)} placeholder="Travaux exterieur - Sidi Yahya" /></Field>
             <Field label="Lieu de paiement"><Input value={lieu} onChange={(e) => setLieu(e.target.value)} /></Field>
             <Field label="Date de paiement"><Input type="date" value={datePaiement} onChange={(e) => setDatePaiement(e.target.value)} /></Field>
@@ -428,6 +532,8 @@ export default function NonDeclares() {
           </tbody>
         </Table>
       </Card>
+
+      {importOpen && <PointageImportDialog onClose={() => setImportOpen(false)} onPrefill={handlePrefill} />}
     </div>
   );
 }

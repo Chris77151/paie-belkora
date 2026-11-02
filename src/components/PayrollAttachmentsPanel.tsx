@@ -23,7 +23,7 @@ import { dateFr, mad } from "@/lib/format";
 import type { PayrollAttachment, PayrollAttachmentKind } from "@/data/types";
 import {
   PAYROLL_ATTACHMENT_HINT, PAYROLL_ATTACHMENT_LABEL, payrollAttachmentsOf,
-  rapprocherPaie,
+  rapprocherPaie, validatePreuveDeposit,
 } from "@/lib/payroll-attachments";
 
 export function PayrollAttachmentsPanel({
@@ -43,8 +43,10 @@ export function PayrollAttachmentsPanel({
   const [kind, setKind] = useState<PayrollAttachmentKind>(kinds[0]);
   const [label, setLabel] = useState("");
   const [montant, setMontant] = useState(0);
+  const [staged, setStaged] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [ok, setOk] = useState("");
   const [localIds, setLocalIds] = useState<Set<string>>(() => new Set());
 
   const items = useMemo(
@@ -70,18 +72,32 @@ export function PayrollAttachmentsPanel({
     return { ...rapprocherPaie(verseNet, mises), misesCount: items.filter((a) => a.kind === "mise_a_disposition").length };
   }, [items, verseNet]);
 
-  async function onPick(file: File | undefined) {
+  // 1. Choisir le fichier = le PRÉPARER (aucun enregistrement) : l'utilisateur
+  // renseigne nature + montant en toute tranquillité avant de valider.
+  function onPick(file: File | undefined) {
     if (!file) return;
     setError("");
+    setOk("");
     const reason = rejectReason(file.type, file.size);
     if (reason) {
       setError(reason);
       return;
     }
-    if (kind === "mise_a_disposition" && !(montant > 0)) {
-      setError("Indiquez le montant constaté de la mise à disposition (DH) — c'est lui qui sert le rapprochement.");
+    setStaged(file);
+  }
+
+  // 2. Le bouton enregistre la preuve (fiche + binaire + empreinte + auteur) :
+  // c'est à ce moment — et pas avant — qu'elle entre dans le rapprochement.
+  async function onSave() {
+    if (busy) return;
+    setError("");
+    setOk("");
+    const invalid = validatePreuveDeposit({ kind, montant, hasFile: staged != null });
+    if (invalid) {
+      setError(invalid);
       return;
     }
+    const file = staged!;
     setBusy(true);
     try {
       const bytes = await file.arrayBuffer();
@@ -96,6 +112,8 @@ export function PayrollAttachmentsPanel({
       setLocalIds((prev) => new Set(prev).add(id));
       setLabel("");
       setMontant(0);
+      setStaged(null);
+      setOk("Preuve enregistrée — prise en compte dans le rapprochement ci-dessus et le rapport mensuel.");
     } catch {
       setError("Le fichier n'a pas pu être enregistré sur ce poste (navigation privée ou espace insuffisant).");
     } finally {
@@ -143,12 +161,30 @@ export function PayrollAttachmentsPanel({
           ) : <span />}
           <Field label="Fichier (PDF/image)">
             <Input ref={fileRef} type="file" accept={ACCEPT_ATTR} disabled={busy}
-              onChange={(e) => void onPick(e.target.files?.[0])} />
+              onChange={(e) => onPick(e.target.files?.[0])} />
+          </Field>
+          <Field label="Enregistrer">
+            <Button onClick={() => void onSave()} disabled={busy || staged == null}
+              title={staged == null
+                ? "Choisissez d'abord le fichier scanné"
+                : "Enregistre la preuve (nature, montant, fichier, empreinte, auteur) et l'intègre au rapprochement et au rapport mensuel"}>
+              Enregistrer la preuve
+            </Button>
           </Field>
         </div>
       )}
+      {staged != null && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          Prête à enregistrer : <strong>{staged.name}</strong> ({formatBytes(staged.size)}) — vérifiez nature
+          {kind === "mise_a_disposition" ? " et montant constaté" : ""} puis cliquez « Enregistrer la preuve ».
+          <button type="button" className="ml-2 underline" onClick={() => { setStaged(null); if (fileRef.current) fileRef.current.value = ""; }}>
+            Retirer
+          </button>
+        </p>
+      )}
       {busy && <p className="mt-2 inline-flex items-center gap-2 text-xs text-muted-foreground"><Loader2 size={13} className="animate-spin" /> Enregistrement…</p>}
       {error && <p className="mt-2 text-xs text-destructive">{error}</p>}
+      {ok && <p className="mt-2 text-xs text-success">{ok}</p>}
 
       <ul className="mt-3 space-y-2">
         {items.map((a) => {

@@ -8,6 +8,7 @@
  */
 import type { Employee, OdooConfig, PaymentMode } from "@/data/types";
 import { uid } from "@/data/store";
+import { isValidEmployeeCnss } from "./cnss-utils";
 import { getParams } from "./params";
 import type { JournalEntry } from "./payroll-accounting";
 
@@ -139,7 +140,7 @@ function splitName(raw: string): { first: string; last: string } {
  * salariés existants (import non destructif).
  */
 export type ImportElement =
-  | "identite" | "matricule" | "cin" | "cnss" | "poste" | "salaire" | "naissance" | "situation" | "contact" | "contrat" | "reglement";
+  | "identite" | "matricule" | "cin" | "cnss" | "poste" | "salaire" | "naissance" | "situation" | "contact" | "email" | "contrat" | "reglement";
 
 export const IMPORT_ELEMENTS: { key: ImportElement; label: string; fields: (keyof Employee)[]; hint?: string }[] = [
   { key: "identite", label: "Identité (nom, prénom)", fields: ["first_name", "last_name"], hint: "Toujours importé — nécessaire à la création." },
@@ -151,6 +152,7 @@ export const IMPORT_ELEMENTS: { key: ImportElement; label: string; fields: (keyo
   { key: "naissance", label: "Date de naissance", fields: ["birth_date"] },
   { key: "situation", label: "Situation familiale & personnes à charge", fields: ["marital_status", "dependents"] },
   { key: "contact", label: "Téléphone", fields: ["phone"] },
+  { key: "email", label: "E-mail professionnel (distribution bulletins)", fields: ["work_email"], hint: "hr.employee.work_email — canal d'envoi des bulletins PDF. Absent = distribution papier." },
   { key: "contrat", label: "Type de contrat (employé / stagiaire)", fields: ["contract_type"] },
   { key: "reglement", label: "Mode de règlement & RIB (banque / caisse)", fields: ["payment_mode", "bank_rib"], hint: "Compte bancaire présent dans Odoo → virement (RIB importé) ; sinon → espèces (caisse). Facilite le lettrage." },
 ];
@@ -251,7 +253,12 @@ export async function odooImportEmployees(
       dependents: has("situation") ? (r.children ?? 0) : 0,
     };
     // Champs optionnels : importés UNIQUEMENT si l'élément correspondant est coché.
-    if (has("cnss")) emp.cnss_number = val(r.l10n_ma_cnss_number) ?? val(r.registration_number);
+    // N° CNSS : format réel exigé (9 chiffres) — une valeur non conforme (dont un
+    // matricule `registration_number` fourre-tout) est REFUSÉE, jamais importée.
+    if (has("cnss")) {
+      const cnss = val(r.l10n_ma_cnss_number) ?? val(r.registration_number);
+      if (cnss && isValidEmployeeCnss(cnss)) emp.cnss_number = cnss;
+    }
     if (has("poste")) {
       emp.position = jobTitle;
       emp.site = r.department_id ? r.department_id[1] : undefined;
@@ -259,6 +266,10 @@ export async function odooImportEmployees(
     if (has("naissance")) emp.birth_date = val(r.birthday);
     if (has("situation")) emp.marital_status = r.marital ? MARITAL[r.marital] ?? undefined : undefined;
     if (has("contact")) emp.phone = val(r.work_phone);
+    if (has("email")) {
+      const mail = val(r.work_email)?.trim().toLowerCase();
+      if (mail) emp.work_email = mail;
+    }
     return emp;
   });
 

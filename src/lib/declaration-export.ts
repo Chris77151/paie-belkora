@@ -29,6 +29,7 @@ import {
   lineHeight,
   loadLogo,
   paintFooters,
+  tableMargin,
   tableStyles,
   type Cursor,
 } from "./pdf-kit";
@@ -232,7 +233,7 @@ export async function buildDeclarationPdf(firm: Firm, d: DeclarationData): Promi
     tableWidth: "wrap",
     styles: { ...styles.styles, fontSize: 8.4, cellPadding: 1.3 },
     columnStyles: { 0: { cellWidth: 90 }, 1: { halign: "right", cellWidth: 46, fontStyle: "bold" } },
-    margin: { left: M, right: M },
+    margin: tableMargin(M),
     didParseCell: (c) => {
       if (recap[c.row.index]?.[2]) {
         c.cell.styles.fontStyle = "bold";
@@ -267,7 +268,7 @@ export async function buildDeclarationPdf(firm: Firm, d: DeclarationData): Promi
       tableWidth: "wrap",
       styles: { ...styles.styles, fontSize: 8.4, cellPadding: 1.3 },
       columnStyles: { 0: { cellWidth: 100 }, 1: { halign: "right", cellWidth: 46, fontStyle: "bold" } },
-      margin: { left: M, right: M },
+      margin: tableMargin(M),
       didParseCell: (c) => {
         if (penRecap[c.row.index]?.[2]) {
           c.cell.styles.fontStyle = "bold";

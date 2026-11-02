@@ -35,16 +35,15 @@ describe("palette par société — aucune régression Miya", () => {
     expect(paletteForFirm("")).toBe(DEFAULT_PALETTE);
     expect(paletteForFirm("invalide")).toBe(DEFAULT_PALETTE);
   });
-  it("les valeurs Miya par défaut sont les couleurs EXACTES du LaTeX mbd-style.sty", () => {
-    // Source de vérité : mbdvertfonce #2C5F2D, mbdvertclair #97BC62, mbdvertpale #E8F5E9,
-    // mbdgris #666666, mbdnoir #333333 — pour que les PDF de l'app matchent les documents LaTeX.
-    expect(DEFAULT_PALETTE.deepHex.toLowerCase()).toBe("#2c5f2d");
-    expect(DEFAULT_PALETTE.deep).toEqual([44, 95, 45]);
-    expect(DEFAULT_PALETTE.limeHex.toLowerCase()).toBe("#97bc62");
-    expect(DEFAULT_PALETTE.oliveHex.toLowerCase()).toBe("#97bc62");
-    expect(DEFAULT_PALETTE.tintHex.toLowerCase()).toBe("#e8f5e9");
-    expect(DEFAULT_PALETTE.mutedHex.toLowerCase()).toBe("#666666");
-    expect(DEFAULT_PALETTE.inkHex.toLowerCase()).toBe("#333333");
+  it("les valeurs Miya par défaut sont les couleurs EXACTES du gabarit officiel mbd-style.sty v1.1", () => {
+    // Source de vérité : mbdvertfonce #1B4332, mbdvertclair #52B788, mbdvertpale #D8F3DC,
+    // mbdmuted #6B7280 — pour que les PDF de l'app matchent les documents LaTeX.
+    expect(DEFAULT_PALETTE.deepHex.toLowerCase()).toBe("#1b4332");
+    expect(DEFAULT_PALETTE.deep).toEqual([27, 67, 50]);
+    expect(DEFAULT_PALETTE.limeHex.toLowerCase()).toBe("#52b788");
+    expect(DEFAULT_PALETTE.oliveHex.toLowerCase()).toBe("#52b788");
+    expect(DEFAULT_PALETTE.tintHex.toLowerCase()).toBe("#d8f3dc");
+    expect(DEFAULT_PALETTE.mutedHex.toLowerCase()).toBe("#6b7280");
   });
 });
 

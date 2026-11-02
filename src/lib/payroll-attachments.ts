@@ -79,3 +79,26 @@ export function rapprocherPaie(verseNet: number, misADisposition: number): Rappr
     aMatiere: verse !== 0 || mis !== 0,
   };
 }
+
+/** Dépôt d'une preuve en cours de saisie (fichier choisi + champs). */
+export interface PreuveDeposit {
+  kind: PayrollAttachmentKind;
+  /** Montant constaté saisi (DH) — exigé pour une mise à disposition. */
+  montant: number;
+  /** Un fichier scanné a-t-il été joint ? */
+  hasFile: boolean;
+}
+
+/**
+ * Valide un dépôt AVANT enregistrement : nature + fichier + montant constaté
+ * (mise à disposition). Le montant est bloquant ici — sans lui, la preuve ne
+ * peut pas alimenter le rapprochement et serait une coquille vide. PUR, testé.
+ * Renvoie le message d'erreur en clair, ou `null` si le dépôt est enregistrable.
+ */
+export function validatePreuveDeposit(d: PreuveDeposit): string | null {
+  if (!d.hasFile) return "Choisissez le fichier scanné (PDF ou image) — c'est la preuve.";
+  if (d.kind === "mise_a_disposition" && !(d.montant > 0)) {
+    return "Indiquez le montant constaté de la mise à disposition (DH) — c'est lui qui sert le rapprochement.";
+  }
+  return null;
+}

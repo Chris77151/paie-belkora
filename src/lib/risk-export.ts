@@ -50,6 +50,16 @@ import {
 
 export const RISK_DOC_TITLE = "CARTOGRAPHIE DES RISQUES — PROCESSUS PAIE";
 
+/**
+ * Libellé de la cellule échéance du plan : date + horizon CT/MT/LT sur une
+ * seconde ligne. L'horizon voyage DANS la colonne existante pour ne jamais
+ * dépasser la largeur utile (166 mm) — aucun débordement.
+ */
+export function actionDueLabel(a: RiskAction): string {
+  const date = a.due ? dateFr(a.due) : "—";
+  return `${date}\n${a.horizon ?? "—"}`;
+}
+
 /** Nom de fichier normalisé (ASCII). */
 export function riskFileName(asOf: string, ext: string): string {
   return `Cartographie_Risques_Paie_${asOf}.${ext}`;
@@ -361,27 +371,28 @@ export async function buildRiskPdf(ctx: RiskExportContext): Promise<jsPDF> {
   }
 
   /* --- 6. Plan de traitement --- */
+  // Largeurs : 12 + 78 + 24 + 22 + 16 + 14 = 166 mm = largeur utile exacte.
   if (actions.length > 0) {
     ensure(cur, 30);
-    section(doc, pal, cur, "Plan de traitement");
+    section(doc, pal, cur, "Plan de traitement (responsable, échéance et horizon CT/MT/LT)");
     autoTable(doc, {
       startY: cur.y,
-      head: [["Risque", "Action", "Responsable", "Échéance", "État", "Avanc."]],
+      head: [["Risque", "Action", "Responsable", "Échéance\nHorizon", "État", "Avanc."]],
       body: [...actions]
         .sort((a, b) => a.due.localeCompare(b.due))
         .map((a) => [
-          a.risk_ref, a.action, a.owner || "—", a.due ? dateFr(a.due) : "—",
+          a.risk_ref, a.action, a.owner || "—", actionDueLabel(a),
           ACTION_LABEL[a.status] ?? a.status, `${a.progress} %`,
         ]),
       ...tableStyles(pal),
       styles: { ...tableStyles(pal).styles, fontSize: 7, cellPadding: 1.6, valign: "top" },
       columnStyles: {
-        0: { cellWidth: 14, halign: "center", fontStyle: "bold" },
-        1: { cellWidth: 74 },
-        2: { cellWidth: 28 },
-        3: { cellWidth: 20, halign: "center" },
-        4: { cellWidth: 18, halign: "center" },
-        5: { cellWidth: 12, halign: "right" },
+        0: { cellWidth: 12, halign: "center", fontStyle: "bold" },
+        1: { cellWidth: 78 },
+        2: { cellWidth: 24 },
+        3: { cellWidth: 22, halign: "center" },
+        4: { cellWidth: 16, halign: "center" },
+        5: { cellWidth: 14, halign: "right" },
       },
       // Une action en retard et non close ressort en rouge : c'est l'information utile du tableau.
       didParseCell: (d) => {
@@ -589,7 +600,7 @@ export function exportRiskXlsx(ctx: RiskExportContext): void {
   XLSX.utils.book_append_sheet(wb, wsM, "Matrice");
 
   /* --- Onglet 4 : Plan d'action --- */
-  const aHead = ["Risque", "Action", "Responsable", "Échéance", "État", "Avancement", "En retard", "Notes"];
+  const aHead = ["Risque", "Action", "Responsable", "Échéance", "Horizon", "État", "Avancement", "En retard", "Notes"];
   const aRows: (string | number)[][] = [
     ["PLAN DE TRAITEMENT"],
     [`${firm.name} · ${actions.length} action(s) · ${e.aboveAppetite} risque(s) hors appétence`],
@@ -598,14 +609,14 @@ export function exportRiskXlsx(ctx: RiskExportContext): void {
   ];
   for (const a of [...actions].sort((x, y) => x.due.localeCompare(y.due))) {
     const late = !!a.due && a.due < asOf && a.status !== "fait" && a.status !== "abandonne";
-    aRows.push([a.risk_ref, a.action, a.owner, a.due, ACTION_LABEL[a.status] ?? a.status, a.progress / 100, late ? "OUI" : "", a.notes ?? ""]);
+    aRows.push([a.risk_ref, a.action, a.owner, a.due, a.horizon ?? "", ACTION_LABEL[a.status] ?? a.status, a.progress / 100, late ? "OUI" : "", a.notes ?? ""]);
   }
   const wsA = XLSX.utils.aoa_to_sheet(aRows);
   applyFormats(wsA, { 5: PCT }, 4, aRows.length - 1);
   wsA["!merges"] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: aHead.length - 1 } }, { s: { r: 1, c: 0 }, e: { r: 1, c: aHead.length - 1 } }];
   wsA["!autofilter"] = { ref: `A4:${XLSX.utils.encode_cell({ r: Math.max(4, aRows.length - 1), c: aHead.length - 1 })}` };
   wsA["!freeze"] = { xSplit: 1, ySplit: 4, topLeftCell: "B5", activePane: "bottomRight", state: "frozen" };
-  wsA["!cols"] = [{ wch: 10 }, { wch: 70 }, { wch: 24 }, { wch: 13 }, { wch: 13 }, { wch: 12 }, { wch: 10 }, { wch: 50 }];
+  wsA["!cols"] = [{ wch: 10 }, { wch: 70 }, { wch: 24 }, { wch: 13 }, { wch: 10 }, { wch: 13 }, { wch: 12 }, { wch: 10 }, { wch: 50 }];
   wsA["!rows"] = [{ hpt: 20 }, { hpt: 15 }];
   XLSX.utils.book_append_sheet(wb, wsA, "Plan d'action");
 

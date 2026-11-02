@@ -6,6 +6,7 @@ import { canAccess, useSession } from "./lib/auth";
 import { useHydrated } from "./data/store";
 import { isSupabaseConfigured } from "./lib/supabase";
 import Dashboard from "./pages/Dashboard";
+import Consolide from "./pages/Consolide";
 import Employees from "./pages/Employees";
 import NonDeclares from "./pages/NonDeclares";
 import Documents from "./pages/Documents";
@@ -17,6 +18,7 @@ import Accounting from "./pages/Accounting";
 import Declarations from "./pages/Declarations";
 import Compliance from "./pages/Compliance";
 import Accidents from "./pages/Accidents";
+import Cndp from "./pages/Cndp";
 import Leaves from "./pages/Leaves";
 import Security from "./pages/Security";
 import Audit from "./pages/Audit";
@@ -49,6 +51,7 @@ const router = createHashRouter([
     children: [
       { index: true, element: <Navigate to="/dashboard" replace /> },
       { path: "dashboard", element: g(<Dashboard />) },
+      { path: "consolide", element: g(<Consolide />) },
       { path: "employees", element: g(<Employees />) },
       { path: "non-declares", element: g(<NonDeclares />) },
       { path: "documents", element: g(<Documents />) },
@@ -60,6 +63,7 @@ const router = createHashRouter([
       { path: "declarations", element: g(<Declarations />) },
       { path: "compliance", element: g(<Compliance />) },
       { path: "accidents", element: g(<Accidents />) },
+      { path: "cndp", element: g(<Cndp />) },
       { path: "leaves", element: g(<Leaves />) },
       { path: "securite", element: g(<Security />) },
       { path: "audit", element: g(<Audit />) },

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PayrollAttachment } from "@/data/types";
 import {
-  misesADispositionTotal, payrollAttachmentsOf, rapprocherPaie,
+  misesADispositionTotal, payrollAttachmentsOf, rapprocherPaie, validatePreuveDeposit,
 } from "./payroll-attachments";
 
 const att = (o: Partial<PayrollAttachment>): PayrollAttachment =>
@@ -39,5 +39,18 @@ describe("pièces de paie + rapprochement réel", () => {
     });
     expect(rapprocherPaie(21842, 21842).equilibre).toBe(true);
     expect(rapprocherPaie(0, 0).aMatiere).toBe(false);
+  });
+
+  it("validatePreuveDeposit : fichier + montant constaté exigés avant enregistrement", () => {
+    // Sans fichier : pas d'enregistrement, même avec un montant.
+    expect(validatePreuveDeposit({ kind: "mise_a_disposition", montant: 22000, hasFile: false })).toContain("fichier");
+    // Mise à disposition sans montant : coquille vide, bloquée (le rapprochement en a besoin).
+    expect(validatePreuveDeposit({ kind: "mise_a_disposition", montant: 0, hasFile: true })).toContain("montant");
+    expect(validatePreuveDeposit({ kind: "mise_a_disposition", montant: -5, hasFile: true })).not.toBeNull();
+    // Complète : enregistrable.
+    expect(validatePreuveDeposit({ kind: "mise_a_disposition", montant: 22000, hasFile: true })).toBeNull();
+    // Autres natures : montant non exigé, fichier seul suffit.
+    expect(validatePreuveDeposit({ kind: "emargement_signee", montant: 0, hasFile: true })).toBeNull();
+    expect(validatePreuveDeposit({ kind: "livre_paie_manuel", montant: 0, hasFile: false })).not.toBeNull();
   });
 });

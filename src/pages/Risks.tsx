@@ -14,20 +14,24 @@ import {
   Camera,
   Radio,
 } from "@/components/icons";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { actions, currentFirm, useStore } from "@/data/store";
+import { actions, currentFirm, employeesOfFirm, uid, useStore } from "@/data/store";
 import { nonDeclaresOfFirm } from "@/lib/non-declares";
 import {
   AUTOMATION_LABEL, CATEGORY_LABEL, CONTROL_TYPE_LABEL, RISK_DISCLAIMER, STEPS, STEP_LABEL,
-  buildRiskMap, controlGaps, criticityMatrix, exposure,
+  buildRiskMap, controlGaps, criticityMatrix, exposure, nextCustomRef,
   type AssessedRisk, type RiskStep,
 } from "@/lib/risk-engine";
 import { DEFAULT_APPETITE, LEVEL_LABEL, LEVEL_ORDER, MAX_ABATEMENT_POINTS, levelOf, type RiskLevel } from "@/lib/risk-params";
 import { FACT_LABEL, collectRiskFacts } from "@/lib/risk-facts";
 import { exportRiskPdf, exportRiskXlsx } from "@/lib/risk-export";
 import { exportEvaluationPdf } from "@/lib/risk-evaluation-export";
+import {
+  classifyEvalRow, customRiskFromEval, downloadEvaluationTemplate, readEvaluationWorkbook,
+  riskActionFromEval, type EvalClassified,
+} from "@/lib/risk-evaluation-io";
 import { traceAndArchivePdf } from "@/lib/doc-archive";
 import {
   Badge, Button, Card, CardContent, CardHeader, CardTitle, Kpi, PageHeader, Select, Table, Td, Th,
@@ -449,7 +453,16 @@ export default function Risks() {
         firmId={firm.id}
         plan={riskActions}
         openRefs={all.filter((r) => r.aboveAppetite).map((r) => r.ref)}
+        allRefs={all.map((r) => r.ref)}
+        collaborators={employeesOfFirm(s, firm.id).map((e) => `${e.first_name} ${e.last_name}`)}
         asOf={asOf}
+        canEdit={canEdit}
+      />
+
+      {/* Fiche d'évaluation vierge — export, analyse auto, import classé */}
+      <EvalImportCard
+        firmId={firm.id}
+        appetite={appetite}
         canEdit={canEdit}
       />
 
@@ -472,6 +485,121 @@ export default function Risks() {
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+/**
+ * Fiche d'évaluation VIERGE : export du modèle (XLSX imprimable, à remplir à la
+ * main ou numériquement), analyse automatique du fichier rempli (validation sans
+ * rien inventer + classification score/niveau/traitement), puis import confirmé
+ * qui alimente la cartographie (risques saisis + actions de suivi éventuelles).
+ */
+function EvalImportCard({ firmId, appetite, canEdit }: { firmId: string; appetite: number; canEdit: boolean }) {
+  const s = useStore();
+  const [analysis, setAnalysis] = useState<{ rows: EvalClassified[]; errors: { line: number; message: string }[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  async function onFile(ev: React.ChangeEvent<HTMLInputElement>) {
+    const f = ev.target.files?.[0];
+    ev.target.value = "";
+    if (!f) return;
+    setBusy(true);
+    try {
+      const buf = await f.arrayBuffer();
+      const { rows, errors } = readEvaluationWorkbook(buf);
+      setAnalysis({ rows: rows.map((r) => classifyEvalRow(r, appetite)), errors });
+    } catch (e) {
+      setAnalysis({ rows: [], errors: [{ line: 0, message: `Fichier illisible : ${(e as Error).message}` }] });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function onImport() {
+    if (!analysis || !canEdit) return;
+    const known = [...(s.customRisks ?? []).filter((c) => c.firm_id === firmId)];
+    for (const row of analysis.rows) {
+      const ref = nextCustomRef(known);
+      const risk = customRiskFromEval(row, { id: uid("crisk"), firm_id: firmId, ref });
+      actions.upsertCustomRisk(risk);
+      known.push(risk);
+      const act = riskActionFromEval(row, { id: uid("act"), firm_id: firmId, risk_ref: ref });
+      if (act) actions.upsertRiskAction(act);
+    }
+    setAnalysis(null);
+  }
+
+  return (
+    <Card className="mb-6">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <FileDown size={16} className="text-primary" /> Fiche d'évaluation vierge — export &amp; import
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        <p className="mb-3 max-w-3xl text-sm text-muted-foreground">
+          Exportez le modèle vierge, remplissez-le (à la main sur papier puis ressaisi, ou
+          directement dans le tableur), puis faites-le analyser : chaque ligne est validée
+          puis classée automatiquement (score = P × I, niveau, traitement proposé vs
+          appétence {appetite}) avant d'alimenter la cartographie.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" onClick={() => downloadEvaluationTemplate()}>
+            <FileSpreadsheet size={16} /> Modèle vierge (XLSX)
+          </Button>
+          <Button variant="outline" disabled={busy} onClick={() => fileRef.current?.click()}>
+            <FileDown size={16} /> {busy ? "Analyse…" : "Analyser un fichier rempli"}
+          </Button>
+          <input
+            ref={fileRef} type="file" accept=".xlsx,.xls" className="hidden"
+            onChange={(ev) => void onFile(ev)}
+          />
+        </div>
+        {analysis && (
+          <div className="mt-4 space-y-3">
+            {analysis.errors.length > 0 && (
+              <ul className="space-y-1.5">
+                {analysis.errors.map((e, i) => (
+                  <li key={i} className="flex items-start gap-1.5 text-xs text-destructive">
+                    <XCircle size={13} className="mt-0.5 shrink-0" />
+                    Ligne {e.line} : {e.message}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {analysis.rows.length > 0 && (
+              <ul className="space-y-2">
+                {analysis.rows.map((r) => (
+                  <li key={r.line} className="flex flex-wrap items-start gap-2 rounded-md border border-border/60 bg-muted/20 px-3 py-2.5">
+                    <Badge tone="muted" className="num shrink-0">L{r.line}</Badge>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm">{r.event}</p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        brut {r.grossLikelihood} × {r.grossImpact} = {r.score}
+                        {r.owner ? ` · suivi : ${r.owner} (${r.horizon}, ${r.due || "sans échéance"})` : " · sans action de suivi"}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      <Badge tone={LEVEL_TONE[r.level]}>{LEVEL_LABEL[r.level]}</Badge>
+                      <Badge tone={r.treatment === "Réduire" ? "destructive" : "success"}>{r.treatment}</Badge>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {analysis.rows.length === 0 && analysis.errors.length > 0 && (
+              <p className="text-sm text-muted-foreground">Aucune ligne importable : corrigez le fichier et relancez l'analyse.</p>
+            )}
+            {analysis.rows.length > 0 && (
+              <Button disabled={!canEdit} onClick={onImport}>
+                <CheckCircle2 size={16} /> Importer {analysis.rows.length} risque(s) dans la cartographie
+              </Button>
+            )}
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

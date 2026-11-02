@@ -29,6 +29,7 @@ type NavItem = { to: string; labelKey: TKey; icon: React.ComponentType<TileIconP
 const NAV_GROUPS: { labelKey: TKey; items: NavItem[] }[] = [
   { labelKey: "nav.group.pilotage", items: [
     { to: "/dashboard", labelKey: "nav.dashboard", icon: DashboardIcon },
+    { to: "/consolide", labelKey: "nav.consolide", icon: LivrePaieIcon },
     { to: "/risques", labelKey: "nav.risks", icon: RisksIcon },
   ] },
   { labelKey: "nav.group.paierh", items: [
@@ -49,6 +50,7 @@ const NAV_GROUPS: { labelKey: TKey; items: NavItem[] }[] = [
     { to: "/declarations", labelKey: "nav.declarations", icon: DeclarationsIcon },
     { to: "/compliance", labelKey: "nav.compliance", icon: ComplianceIcon },
     { to: "/accidents", labelKey: "nav.accidents", icon: AccidentsIcon },
+    { to: "/cndp", labelKey: "nav.cndp", icon: ComplianceIcon },
     { to: "/securite", labelKey: "nav.security", icon: SecurityIcon },
   ] },
   { labelKey: "nav.group.systeme", items: [

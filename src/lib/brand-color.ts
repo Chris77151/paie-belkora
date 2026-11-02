@@ -36,27 +36,32 @@ export interface PayslipPalette {
 }
 
 /**
- * Palette Miya par défaut — couleurs EXACTES du package LaTeX `mbd-style.sty` (source de vérité de la
- * charte « Miya Belkora Design »), afin que les documents PDF de l'app soient IDENTIQUES aux documents
- * LaTeX : `mbdvertfonce #2C5F2D` (titres, intitulés d'articles, en-têtes de tableau = `deep`),
- * `mbdvertclair #97BC62` (filets d'accent / d'en-tête = `olive`/`lime`), `mbdvertpale #E8F5E9`
- * (fonds = `tint`), `mbdgris #666666` (texte secondaire = `muted`), `mbdnoir #333333` (corps = `ink`).
+ * Palette Miya par défaut — couleurs EXACTES du gabarit officiel `mbd-style.sty`
+ * v1.1 (Gabarit-MBD-Officiel, source de vérité de la charte « Miya Belkora Design »,
+ * elle-même tirée du Drive Belkora), afin que les documents PDF de l'app soient
+ * IDENTIQUES aux documents LaTeX : `mbdvertfonce #1B4332` (titres, intitulés
+ * d'articles, en-têtes de tableau = `deep`), `mbdvertclair #52B788` (filets
+ * d'en-tête / de section, encadrés = `olive`/`lime`), `mbdvertpale #D8F3DC`
+ * (fonds = `tint`), `mbdmuted #6B7280` (texte secondaire = `muted`).
+ * `ink` suit le corps LaTeX (noir) et `sageDark` couvre les besoins propres de
+ * l'app (section charges patronales du bulletin), deux teintes hors gabarit
+ * mais dérivées de la même famille de verts.
  */
 export const DEFAULT_PALETTE: PayslipPalette = {
-  lime: [151, 188, 98], // #97BC62 mbdvertclair
-  olive: [151, 188, 98], // #97BC62 mbdvertclair (filets)
-  sageDark: [97, 141, 71], // #618D47 — vert médian (section charges patronales du bulletin)
-  tint: [232, 245, 233], // #E8F5E9 mbdvertpale (fonds clairs)
-  ink: [51, 51, 51], // #333333 mbdnoir (corps)
-  deep: [44, 95, 45], // #2C5F2D mbdvertfonce (titres)
-  muted: [102, 102, 102], // #666666 mbdgris (texte secondaire)
-  limeHex: "#97BC62",
-  oliveHex: "#97BC62",
-  sageHex: "#618D47",
-  tintHex: "#E8F5E9",
-  inkHex: "#333333",
-  deepHex: "#2C5F2D",
-  mutedHex: "#666666",
+  lime: [82, 183, 136], // #52B788 mbdvertclair
+  olive: [82, 183, 136], // #52B788 mbdvertclair (filets)
+  sageDark: [45, 106, 79], // #2D6A4F — vert médian (section charges patronales du bulletin)
+  tint: [216, 243, 220], // #D8F3DC mbdvertpale (fonds clairs)
+  ink: [26, 26, 26], // #1A1A1A (corps, noir LaTeX)
+  deep: [27, 67, 50], // #1B4332 mbdvertfonce (titres)
+  muted: [107, 114, 128], // #6B7280 mbdmuted (texte secondaire)
+  limeHex: "#52B788",
+  oliveHex: "#52B788",
+  sageHex: "#2D6A4F",
+  tintHex: "#D8F3DC",
+  inkHex: "#1A1A1A",
+  deepHex: "#1B4332",
+  mutedHex: "#6B7280",
 };
 
 /* ------------------------------------------------------------------ conversions ------------------------------------------------------------------ */

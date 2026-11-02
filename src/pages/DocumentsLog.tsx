@@ -40,6 +40,7 @@ const FORMAT_KEY: Record<DocFormat, TKey> = {
   latex: "doc.format.latex",
   bds: "doc.format.bds",
   print: "doc.format.print",
+  email: "doc.format.email",
 };
 const TYPE_TONE: Record<DocType, Parameters<typeof Badge>[0]["tone"]> = {
   bulletin: "primary",

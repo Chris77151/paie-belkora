@@ -334,17 +334,18 @@ export function firmContactLine(firm: Firm): string {
 }
 
 /**
- * En-tête complet (page 1), calqué sur le gabarit officiel Belkora : logo à gauche, puis un bloc
- * CENTRÉ sur la largeur restante — raison sociale, descripteur juridique, identifiants légaux,
- * coordonnées — et un filet de marque en dessous.
+ * En-tête complet (page 1) — strictement le gabarit officiel `mbd-style.sty`
+ * v1.1 (`\enteteMBD`) : logo à gauche, bloc d'identité ALIGNÉ À DROITE
+ * (raison sociale, forme juridique + capital, siège, RC | ICE | IF, CNSS),
+ * puis filet vert de 1,5 pt sur toute la largeur.
  *
  * Retourne l'ordonnée à laquelle le corps peut commencer.
  */
-export function drawFullHeader(doc: jsPDF, firm: Firm, logo: LoadedLogo | null, pal: PayslipPalette): number {
-  const LOGO = 28; // côté du logo (mm) — carré, aligné sur la hauteur du bloc de titre
+export function drawFullHeader(doc: jsPDF, firm: Firm, logo: LoadedLogo | null, pal: PayslipPalette, m: number = M): number {
+  const LOGO = 28; // côté du logo (mm) — carré, aligné sur la hauteur du bloc d'identité
   if (logo) {
     try {
-      doc.addImage(logo.data, logo.fmt, M, 12, LOGO, LOGO);
+      doc.addImage(logo.data, logo.fmt, m, 12, LOGO, LOGO);
     } catch {
       /* un logo illisible ne casse pas l'export */
     }
@@ -352,65 +353,118 @@ export function drawFullHeader(doc: jsPDF, firm: Firm, logo: LoadedLogo | null, 
   // Largeur réelle de la page (portrait 210, paysage 297) : le registre est en paysage, le reste
   // en portrait. Dériver du document évite un en-tête décalé à gauche sur une page paysage.
   const pw = doc.internal.pageSize.getWidth();
-  // Le bloc d'identité se centre sur l'espace restant à droite du logo.
-  const left = logo ? M + LOGO + 6 : M;
-  const cx = (left + (pw - M)) / 2;
-  const inner = pw - M - left;
+  const rx = pw - m; // gabarit officiel : identité alignée à droite (raggedleft)
+  const inner = pw - 2 * m - (logo ? LOGO + 6 : 0);
 
   let y = 21;
-  doc.setFont(FONT, "bold").setFontSize(FS.firm).setTextColor(...pal.ink);
-  doc.text(asciiSpaces(firm.name.toUpperCase()), cx, y, { align: "center", maxWidth: inner });
+  doc.setFont(FONT, "bold").setFontSize(FS.firm).setTextColor(...pal.deep);
+  doc.text(asciiSpaces(firm.name.toUpperCase()), rx, y, { align: "right", maxWidth: inner });
 
   const sub = (s: string, size: number, color: RGB, dy: number) => {
     if (!s) return;
     y += dy;
     doc.setFont(FONT, "normal").setFontSize(size).setTextColor(...color);
-    doc.text(s, cx, y, { align: "center", maxWidth: inner });
+    doc.text(s, rx, y, { align: "right", maxWidth: inner });
   };
-  sub(asciiSpaces(firmDescriptor(firm)), FS.note, pal.ink, 5.6);
+  sub(asciiSpaces(firmDescriptor(firm)), FS.note, pal.muted, 5.6);
+  const siege = (firm.address ?? "").trim();
+  sub(siege ? asciiSpaces(`Siège : ${siege}`) : "", FS.note, pal.muted, 4.8);
   sub(firmIdentifiersLine(firm), FS.micro, pal.muted, 4.8);
-  sub(firmContactLine(firm), FS.micro, pal.muted, 4.4);
 
-  // Filet d'en-tête au vert MÉDIAN de marque (olive = mbdvertclair #97BC62 pour Miya, LaTeX
-  // mbd-style), comme le gabarit officiel — et non le vert foncé quasi-noir.
-  doc.setDrawColor(...pal.olive).setLineWidth(0.9).line(M, HEAD - 8, pw - M, HEAD - 8);
+  // Filet d'en-tête vert clair de 1,5 pt sur toute la largeur (gabarit officiel).
+  doc.setDrawColor(...pal.olive).setLineWidth(0.5).line(m, HEAD - 8, pw - m, HEAD - 8);
   return HEAD;
 }
 
 /**
- * En-tête courant (pages suivantes) : raison sociale seule + filet fin.
+ * En-tête courant (pages suivantes) — gabarit officiel `fancyhdr` : à gauche la
+ * raison sociale en gras + la forme juridique, à droite l'e-mail, filet fin.
  * Répéter le logo et le bloc légal à chaque page alourdit le document sans rien apporter.
  */
-export function drawRunningHeader(doc: jsPDF, firm: Firm, pal: PayslipPalette): number {
+export function drawRunningHeader(doc: jsPDF, firm: Firm, pal: PayslipPalette, m: number = M): number {
   const pw = doc.internal.pageSize.getWidth();
-  doc.setFont(FONT, "bold").setFontSize(FS.micro).setTextColor(...pal.muted);
-  doc.text(asciiSpaces(firm.name.toUpperCase()), M, 13);
-  doc.setDrawColor(...pal.olive).setLineWidth(0.3).line(M, 15.5, pw - M, 15.5);
+  doc.setFont(FONT, "bold").setFontSize(FS.micro).setTextColor(...pal.deep);
+  const form = (firm.legal_form ?? "").trim();
+  doc.text(asciiSpaces(firm.name.toUpperCase()), m, 13);
+  if (form) {
+    const w = doc.getTextWidth(asciiSpaces(firm.name.toUpperCase()));
+    doc.setFont(FONT, "normal").setTextColor(...pal.muted);
+    doc.text(asciiSpaces(` — ${form}`), m + w + 1, 13);
+  }
+  const email = (firm.email ?? "").trim();
+  if (email) {
+    doc.setFont(FONT, "normal").setTextColor(...pal.muted);
+    doc.text(asciiSpaces(email), pw - m, 13, { align: "right" });
+  }
+  doc.setDrawColor(...pal.olive).setLineWidth(0.4).line(m, 15.5, pw - m, 15.5);
   return HEAD_RUN;
 }
 
 /**
- * Titre du document dans son cadre : encadré fin à la couleur de marque, texte en capitales
- * espacées. Retourne l'ordonnée sous le cadre.
+ * Interlettrage des titres — TOUJOURS 0 : le gabarit officiel (exemple
+ * `exemple-mbd.tex`) compose ses titres en capitales SANS espacement
+ * (`{\Large\bfseries\color{mbdvertfonce}{TITRE}}`). L'espacement d'hier
+ * coupait les titres longs au bord droit ; il est supprimé, pas réduit.
+ */
+export const TITLE_CHAR_SPACE = 0;
+
+/**
+ * Découpe un titre SANS dépasser `maxWidth` (mot à mot, jamais de coupure).
+ * Conservé comme garde-fou : `splitTextToSize` seul suffit désormais, mais
+ * cette fonction verrouille par test qu'aucune ligne rendue ne déborde.
+ */
+export function wrapTitle(doc: jsPDF, title: string, size: number, maxWidth: number): string[] {
+  doc.setFont(FONT, "bold").setFontSize(size);
+  const words = asciiSpaces(title.toUpperCase()).split(/\s+/).filter(Boolean);
+  const w = (s: string) => doc.getTextWidth(s) + TITLE_CHAR_SPACE * s.length;
+  const lines: string[] = [];
+  let cur = "";
+  for (const wd of words) {
+    const trial = cur ? `${cur} ${wd}` : wd;
+    if (cur && w(trial) > maxWidth) {
+      lines.push(cur);
+      cur = wd;
+    } else {
+      cur = trial;
+    }
+  }
+  if (cur) lines.push(cur);
+  return lines.length ? lines : [""];
+}
+
+/**
+ * Titre du document — gabarit officiel : CENTRÉ, gras, vert profond, SANS
+ * espacement ni filet d'accent, suivi d'une ligne de référence (sous-titre
+ * small, gris) quand `sub` est fourni. Retourne l'ordonnée sous le titre.
  */
 export function drawTitleText(
   doc: jsPDF,
   pal: PayslipPalette,
   title: string,
   y: number,
-  size = 21,
+  size = 17,
+  sub?: string,
+  m: number = M,
 ): number {
   const pw = doc.internal.pageSize.getWidth();
-  const CHAR = 0.8; // interlettrage (mm) — capitales espacées du gabarit
   doc.setFont(FONT, "bold").setFontSize(size).setTextColor(...pal.deep);
-  const lines = doc.splitTextToSize(asciiSpaces(title.toUpperCase()), pw - 2 * M) as string[];
+  const lines = wrapTitle(doc, title, size, pw - 2 * m);
   const lh = lineHeight(size, 1.12);
   let yy = y + lh;
   for (const line of lines) {
-    doc.text(line, pw / 2, yy, { align: "center", charSpace: CHAR });
+    doc.text(line, pw / 2, yy, { align: "center" });
     yy += lh;
   }
-  return yy - lh + lineHeight(size, 0.32);
+  yy = yy - lh + lineHeight(size, 0.32);
+  if (sub) {
+    doc.setFont(FONT, "normal").setFontSize(FS.note).setTextColor(...pal.muted);
+    for (const line of doc.splitTextToSize(asciiSpaces(sub), pw - 2 * m) as string[]) {
+      yy += 1;
+      doc.text(line, pw / 2, yy, { align: "center" });
+      yy += lineHeight(FS.note, 1.25);
+    }
+  }
+  return yy;
 }
 
 /**
@@ -431,49 +485,153 @@ export function drawAccentBar(
 }
 
 /**
- * Titre du document + filet d'accent (documents tabulaires : écritures, registre, bordereau, livre
- * de paie). Le titre N'EST PLUS ENCADRÉ : capitales espacées en vert de marque, soulignées d'un
- * filet d'accent — conforme au gabarit de référence. Signature historique conservée.
+ * Titre du document + ligne de référence (documents tabulaires : écritures,
+ * registre, bordereau, livre de paie). Gabarit officiel : titre CENTRÉ, gras,
+ * vert profond, SANS filet d'accent (l'exemple LaTeX n'en porte aucun) ; la
+ * référence (code, version, période) suit en small gris centré quand `sub`
+ * est fourni. Signature historique conservée (`sub` optionnel).
  */
-export function drawTitleBox(doc: jsPDF, pal: PayslipPalette, title: string, y: number): number {
-  const y2 = drawTitleText(doc, pal, title, y);
-  return drawAccentBar(doc, pal, y2 + 3);
+export function drawTitleBox(
+  doc: jsPDF,
+  pal: PayslipPalette,
+  title: string,
+  y: number,
+  sub?: string,
+  m: number = M,
+): number {
+  return drawTitleText(doc, pal, title, y, 17, sub, m) + 4;
 }
 
 /**
- * Pied d'une page : filet de marque puis DEUX lignes centrées d'identité (identifiants légaux,
- * puis coordonnées) — exactement le gabarit de référence.
- *
- * La pagination n'apparaît qu'à partir de deux pages : sur un document d'une page, un « Page 1 / 1 »
- * n'informe de rien et alourdit le pied. Au-delà, elle prouve au destinataire qu'aucune page ne manque.
+ * Pied de page — strictement le gabarit officiel (`fancyfoot`) : filet vert
+ * fin, à GAUCHE les identifiants (`RC … | ICE … | IF … | CNSS …`), à DROITE
+ * `Page p / total` — sur TOUTES les pages, y compris la première (l'exemple
+ * LaTeX pagine dès la page 1 : `Page 1/2`).
  */
-export function drawFooter(doc: jsPDF, firm: Firm, pal: PayslipPalette, page: number, total: number): void {
+export function drawFooter(doc: jsPDF, firm: Firm, pal: PayslipPalette, page: number, total: number, m: number = M): void {
   // Dimensions RÉELLES de la page : en paysage (registre), la hauteur est 210 mm et non 297 —
   // un pied placé à `H - …` (portrait) tombait SOUS la page et n'apparaissait pas.
   const pw = doc.internal.pageSize.getWidth();
   const ph = doc.internal.pageSize.getHeight();
-  const cw = pw - 2 * M;
-  doc.setDrawColor(...pal.olive).setLineWidth(0.4).line(M, ph - 18, pw - M, ph - 18);
+  const cw = pw - 2 * m;
+  doc.setDrawColor(...pal.olive).setLineWidth(0.4).line(m, ph - 18, pw - m, ph - 18);
   doc.setFont(FONT, "normal").setFontSize(FS.micro).setTextColor(...pal.muted);
   const ids = firmIdentifiersLine(firm);
-  const contact = firmContactLine(firm);
-  if (ids) doc.text(ids, pw / 2, ph - 13, { align: "center", maxWidth: cw });
-  if (contact) doc.text(contact, pw / 2, ph - 8.8, { align: "center", maxWidth: cw });
-  if (total > 1) {
-    doc.setFontSize(FS.micro - 0.5).setTextColor(150, 150, 150);
-    doc.text(`${page} / ${total}`, pw - M, ph - 4.6, { align: "right" });
+  if (ids) doc.text(ids, m, ph - 13, { maxWidth: cw - 28 });
+  doc.text(`Page ${page} / ${total}`, pw - m, ph - 13, { align: "right" });
+}
+
+/**
+ * Bloc signature officiel (`\signaturemiya` adapté) : nom en gras à droite,
+ * fonction en italique gris en dessous, blanc de 1,2 cm, filet gris de 6 cm,
+ * mention « Signature et cachet » en 7,5 pt. Bloc insécable.
+ */
+export function drawSignatureRight(
+  doc: jsPDF,
+  pal: PayslipPalette,
+  cur: Cursor,
+  name: string,
+  role: string,
+): void {
+  ensureBlock(cur, 52);
+  const pw = doc.internal.pageSize.getWidth();
+  const x = pw - M;
+  doc.setFont(FONT, "bold").setFontSize(FS.body).setTextColor(...pal.ink);
+  doc.text(asciiSpaces(name), x, cur.y, { align: "right", maxWidth: CW });
+  cur.y += lineHeight(FS.body, 1.1);
+  if (role.trim()) {
+    doc.setFont(FONT, "italic").setFontSize(FS.note).setTextColor(...pal.muted);
+    doc.text(asciiSpaces(role), x, cur.y, { align: "right", maxWidth: CW });
+    cur.y += lineHeight(FS.note, 1.1);
   }
+  cur.y += 12; // blanc de signature manuscrit (1,2 cm, gabarit officiel)
+  doc.setDrawColor(...pal.muted).setLineWidth(0.5).line(x - 60, cur.y, x, cur.y);
+  cur.y += 4;
+  doc.setFont(FONT, "normal").setFontSize(FS.micro).setTextColor(...pal.muted);
+  doc.text(asciiSpaces("Signature et cachet"), x, cur.y, { align: "right" });
+  cur.y += lineHeight(FS.micro, 1.25);
+}
+
+/**
+ * Modèle de page en 5 zones (jamais confondues) :
+ *  1. EN-TÊTE — bandeau société (complet page 1, courant pages suivantes) ;
+ *  2. HAUT DE PAGE — titre du document + lignes de contexte (entité, site, période, version) ;
+ *  3. CORPS — sections et tableaux, toujours sous `ensure()` (jamais sous le pied) ;
+ *  4. BAS DE PAGE — signatures et mentions, posées d'un seul tenant ;
+ *  5. PIED DE PAGE — filet + identité + pagination, posés a posteriori sur toutes les pages.
+ */
+
+/**
+ * Haut de page : titre + lignes de contexte (entité, site, période, version).
+ * Centralise ce que chaque moteur recopiait à la main (titre + 3 lignes italiques).
+ */
+export function drawDocHead(
+  doc: jsPDF,
+  pal: PayslipPalette,
+  cur: Cursor,
+  title: string,
+  meta: string[],
+): void {
+  const mm = cur.m ?? M;
+  const cw = doc.internal.pageSize.getWidth() - 2 * mm;
+  cur.y = drawTitleBox(doc, pal, title, cur.y, undefined, mm) + 4;
+  doc.setFont(FONT, "italic").setFontSize(FS.note).setTextColor(...pal.muted);
+  for (const m of meta) {
+    for (const line of doc.splitTextToSize(pdfTextLike(m), cw) as string[]) {
+      ensure(cur, 6);
+      doc.text(line, mm, cur.y);
+      cur.y += lineHeight(FS.note, 1.25);
+    }
+  }
+  cur.y += 2;
+}
+
+/** Assainissement WinAnsi minimal pour le haut de page (le plein `pdfText` vit dans `format.ts`). */
+function pdfTextLike(s: string): string {
+  return asciiSpaces(s);
+}
+
+/**
+ * Ouvre une nouvelle page : en-tête courant dessiné + curseur repositionné.
+ * Ne jamais faire `addPage()` à la main suivi d'un `y = HEAD_RUN` : la page
+ * obtenue n'aurait ni en-tête courant ni garde-fou (zone « haut de page » vide).
+ */
+export function newPage(c: Cursor): void {
+  c.doc.addPage();
+  c.page += 1;
+  c.y = drawRunningHeader(c.doc, c.firm, c.pal, c.m ?? M);
+}
+
+/**
+ * Réserve un bloc de bas de page (signatures, mentions) d'un seul tenant :
+ * une signature coupée par un saut de page décrédibilise le document.
+ */
+export function ensureBlock(c: Cursor, need: number): void {
+  ensure(c, need);
+}
+
+/**
+ * Ancre un bloc de bas de page EN BAS de la page courante (signatures).
+ * Si le bloc tient dans l'espace restant avec une marge significative au-dessus,
+ * le curseur est descendu pour que le bloc se termine juste au-dessus du pied.
+ * Sinon (page déjà bien remplie), le curseur ne bouge pas — `ensureBlock`
+ * prend ensuite le relais si le bloc mord sur le pied.
+ */
+export function anchorBottom(c: Cursor, est: number, margin = 24): void {
+  const ph = c.doc.internal.pageSize.getHeight();
+  const target = ph - FOOT - est;
+  if (c.y + est < target - margin) c.y = target;
 }
 
 /**
  * Pose le pied sur TOUTES les pages, à la fin du rendu.
  * Le total n'est connu qu'à ce moment : un tableau peut avoir ajouté des pages en cours de route.
  */
-export function paintFooters(doc: jsPDF, firm: Firm, pal: PayslipPalette): void {
+export function paintFooters(doc: jsPDF, firm: Firm, pal: PayslipPalette, m: number = M): void {
   const total = doc.getNumberOfPages();
   for (let p = 1; p <= total; p++) {
     doc.setPage(p);
-    drawFooter(doc, firm, pal, p, total);
+    drawFooter(doc, firm, pal, p, total, m);
   }
 }
 
@@ -491,6 +649,17 @@ export interface Cursor {
   pal: PayslipPalette;
   y: number;
   page: number;
+  /**
+   * Marge latérale (mm) de CE document — défaut `M` (22). Variante rapport :
+   * 15 (1,5 cm). Tous les helpers la propagent ; les documents existants,
+   * qui ne la renseignent pas, gardent exactement leur rendu.
+   */
+  m?: number;
+}
+
+/** Marge latérale effective du curseur (variante rapport : 15, sinon 22). */
+export function cm(c: Cursor): number {
+  return c.m ?? M;
 }
 
 /**
@@ -504,7 +673,10 @@ export function ensure(c: Cursor, need: number): void {
   if (c.y + need > ph - FOOT) {
     c.doc.addPage();
     c.page += 1;
-    c.y = drawRunningHeader(c.doc, c.firm, c.pal);
+    // Propager la marge du document (variante rapport : 15 mm) :
+    // sans elle, l'en-tête courant des pages 2+ se dessinait aux marges 22 mm
+    // sur un document à 1,5 cm — décalage visible d'une page à l'autre.
+    c.y = drawRunningHeader(c.doc, c.firm, c.pal, c.m ?? M);
   }
 }
 
@@ -518,7 +690,7 @@ export function afterTable(c: Cursor, gap = 3): void {
  * Style de tableau commun (jspdf-autotable) aux couleurs de la société.
  * `margin.top` = `HEAD_RUN` : une reprise de tableau en page suivante respecte l'en-tête courant.
  */
-export function tableStyles(pal: PayslipPalette): Pick<UserOptions, "styles" | "headStyles" | "margin"> {
+export function tableStyles(pal: PayslipPalette, m: number = M): Pick<UserOptions, "styles" | "headStyles" | "margin"> {
   return {
     styles: {
       font: "helvetica",
@@ -530,6 +702,44 @@ export function tableStyles(pal: PayslipPalette): Pick<UserOptions, "styles" | "
       overflow: "linebreak",
     },
     headStyles: { fillColor: [...pal.deep], textColor: [255, 255, 255], fontStyle: "bold", fontSize: 8.2 },
-    margin: { left: M, right: M, top: HEAD_RUN },
+    margin: tableMargin(m),
+  };
+}
+
+/**
+ * Marges d'un tableau autoTable — SOURCE UNIQUE des réserves verticales.
+ *
+ * Le `bottom` est NON NÉGOCIABLE (`FOOT`) : sans lui, jspdf-autotable retombe
+ * sur son défaut (~14 mm) et les dernières lignes de chaque page s'écrivent
+ * DANS la zone du pied (peint a posteriori par `paintFooters`) — lignes à
+ * cheval sur le filet et le « Page p / total » (défaut prouvé page 7/9 du
+ * rapport mensuel). Aucun site d'appel ne doit poser son propre `margin`
+ * littéral : passer par ici pour ne jamais reperdre la réserve.
+ */
+export function tableMargin(m: number = M, top: number = HEAD_RUN): { left: number; right: number; top: number; bottom: number } {
+  return { left: m, right: m, top, bottom: FOOT };
+}
+
+/**
+ * Style de tableau « rapport » : même spectre mono-teinte que la société, mais
+ * en Times (cohérence avec le corps 12 du rapport), corps 10, zébrage léger
+ * sur fond teinté, montants à droite. Anti-débordement : retour à la ligne
+ * systématique + largeurs de colonnes fixées par l'appelant (`columnStyles`)
+ * + réserve de pied via `tableMargin` (voir ci-dessus).
+ */
+export function reportTableStyles(pal: PayslipPalette, m: number = M): Pick<UserOptions, "styles" | "headStyles" | "alternateRowStyles" | "margin"> {
+  return {
+    styles: {
+      font: "times",
+      fontSize: 10,
+      cellPadding: 1.8,
+      textColor: [...pal.ink],
+      lineColor: [...RULE],
+      lineWidth: 0.15,
+      overflow: "linebreak",
+    },
+    headStyles: { fillColor: [...pal.deep], textColor: [255, 255, 255], fontStyle: "bold", fontSize: 10 },
+    alternateRowStyles: { fillColor: [...pal.tint] },
+    margin: tableMargin(m),
   };
 }

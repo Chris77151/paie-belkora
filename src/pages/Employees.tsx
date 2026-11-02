@@ -18,6 +18,8 @@ import { Loader2 } from "lucide-react";
 import { actions, currentFirm, employeesOfFirm, uid, useStore } from "@/data/store";
 import { useCanWrite, useSession } from "@/lib/auth";
 import { useT } from "@/lib/i18n";
+import { findWorkspaceReference, isValidEmail, normalizeEmail, suggestDomainCorrection } from "@/lib/email-utils";
+import { cnssRefusalKey } from "@/lib/cnss-utils";
 import {
   odooImportEmployees, buildEmployeeSyncPlan, applyEmployeeSyncPlan,
   odooReadiness, odooErrorHint, IMPORT_ELEMENTS, importUpdateFields, maskRib, type ImportElement,
@@ -36,6 +38,11 @@ import { AttachmentsPanel } from "@/components/AttachmentsPanel";
 import { dateFr, mad } from "@/lib/format";
 import { getParams } from "@/lib/params";
 import { seniorityYears, seniorityRate, nextSeniorityMilestone } from "@/lib/payroll-engine";
+import { exportEmployeeFormPdf, exportEmployeeFormXlsx, previewManualFormHtml } from "@/lib/employee-form-export";
+import {
+  parseManualFormWorkbook,
+  type ManualParseResult,
+} from "@/lib/employee-manual-form";
 
 const CONTRACTS: ContractType[] = ["CDI", "CDD", "ANAPEC", "Interim", "Stagiaire"];
 
@@ -83,6 +90,10 @@ export default function Employees() {
   // Import « à la carte » : dialogue de choix des éléments à importer depuis Odoo.
   const [importOpen, setImportOpen] = useState(false);
   const [importSel, setImportSel] = useState<ImportElement[]>(() => IMPORT_ELEMENTS.map((el) => el.key));
+  // Formulaire manuel FR/AR : analyse du classeur rempli avant import.
+  const [manualReport, setManualReport] = useState<ManualParseResult | null>(null);
+  const [manualFileName, setManualFileName] = useState("");
+  const [manualBusy, setManualBusy] = useState(false);
 
   const sites = useMemo(() => Array.from(new Set(all.map((e) => e.site).filter(Boolean))) as string[], [all]);
 
@@ -162,6 +173,47 @@ export default function Employees() {
     }
   }
 
+  /** Analyse un classeur manuel FR/AR rempli (sans écrire) puis affiche le rapport. */
+  async function handleManualFile(file: File) {
+    setManualBusy(true);
+    try {
+      const buf = await file.arrayBuffer();
+      const p = getParams(new Date().getFullYear());
+      const report = parseManualFormWorkbook(buf, {
+        legalMonthlyHours: p.legalMonthlyHours,
+        smigMonthlyMin: Math.round(p.smigHourly * p.legalMonthlyHours * 100) / 100,
+        smagMonthlyMin: Math.round(p.smagDaily * p.smagMonthlyDays * 100) / 100,
+      });
+      setManualReport(report);
+      setManualFileName(file.name);
+    } catch (e) {
+      alert(`Fichier illisible : ${(e as Error).message}`);
+    } finally {
+      setManualBusy(false);
+    }
+  }
+
+  /** Confirme l'import manuel : crée/met à jour via `mergeEmployees` (mêmes clés que l'Odoo). */
+  function confirmManualImport() {
+    if (!manualReport) return;
+    const list: Employee[] = manualReport.employees
+      .filter((r) => r.employee.first_name && r.employee.last_name && r.employee.hire_date)
+      .map((r) => ({ ...r.employee, id: uid("emp"), firm_id: firm.id }) as Employee);
+    // N'importe que les lignes SANS erreur bloquante.
+    const errorRows = new Set(
+      manualReport.issues.filter((i) => i.severity === "error").map((i) => `${i.sheet}:${i.row}`),
+    );
+    const clean = manualReport.employees.filter((r) => !errorRows.has(`SALARIES:${r.row}`));
+    const cleanList: Employee[] = clean
+      .filter((r) => r.employee.first_name && r.employee.last_name && r.employee.hire_date)
+      .map((r) => ({ ...r.employee, id: uid("emp"), firm_id: firm.id }) as Employee);
+    void list;
+    const { added, updated } = actions.mergeEmployees(cleanList);
+    setManualReport(null);
+    setManualFileName("");
+    alert(`Import manuel terminé : ${added} ajouté(s), ${updated} mis à jour (${clean.length}/${manualReport.employees.length} lignes valides). Les lignes en erreur ont été ignorées — corrigez-les dans Excel et réimportez.`);
+  }
+
   // Prédicat de filtrage (recherche + site + contrat + statut). « Actifs » = présents (actif ET
   // sans date de sortie) ; « Sortis » = date de sortie renseignée ; « Inactifs » = désactivés
   // sans date de sortie ; « Tous » = aucun filtre de statut.
@@ -222,6 +274,19 @@ export default function Employees() {
   return (
     <div>
       <PageHeader title={t("page.employees.title")} subtitle={`${all.length} ${t("page.employees.count")} · ${firm.name}`}>
+        <Button variant="outline" onClick={() => void exportEmployeeFormPdf(firm)} title="Fiche d'information vierge (collecte, cases vides) — PDF à imprimer et faire remplir">
+          <DownloadCloud size={16} /> Fiche vierge PDF
+        </Button>
+        <Button variant="outline" onClick={() => exportEmployeeFormXlsx(firm)} title="Classeur vierge de collecte (NOTICE/SALARIES/PERSONNES_A_CHARGE) — ne contient aucune donnée">
+          <DownloadCloud size={16} /> Fiche vierge Excel
+        </Button>
+        <Button variant="outline" onClick={() => previewManualFormHtml(firm)} title="Fiche vierge bilingue (arabe script, RTL) — aperçu imprimable">
+          <DownloadCloud size={16} /> Fiche vierge HTML
+        </Button>
+        <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border px-4 text-sm h-9 hover:bg-accent" title="Importer le classeur FR/AR rempli : analyse (erreurs/alertes) puis alimentation de l'application">
+          {manualBusy ? <Loader2 size={16} className="animate-spin" /> : <UploadCloud size={16} />} Importer remplis
+          <input type="file" accept=".xlsx,.xls" className="hidden" disabled={!canEdit || manualBusy} onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleManualFile(f); e.target.value = ""; }} />
+        </label>
         {isSuperAdmin && (
           <Button variant="outline" onClick={openImport} disabled={importing || !canEdit}>
             {importing ? <Loader2 size={16} className="animate-spin" /> : <DownloadCloud size={16} />} {t("emp.importOdoo")}
@@ -316,6 +381,9 @@ export default function Employees() {
                     <div>
                       <div className="font-medium">{e.first_name} {e.last_name}</div>
                       <div className="text-xs text-muted-foreground">{e.position ?? "—"}</div>
+                      <div className="text-[11px] text-muted-foreground" title={t("emp.workEmail")}>
+                        {e.work_email?.trim() ? e.work_email.trim() : `— ${t("emp.workEmail.missingShort")}`}
+                      </div>
                       {e.exit_date && e.exit_reason && (
                         <div className="text-[11px] text-muted-foreground">
                           {DEPARTURE_REASONS.find((r) => r.value === e.exit_reason)?.label ?? e.exit_reason}
@@ -341,10 +409,12 @@ export default function Employees() {
                   )}
                 </Td>
                 <Td>
-                  <div className="flex gap-1">
+                  <div className="flex flex-wrap gap-1">
                     {!e.cnss_number && <Badge tone="destructive">CNSS</Badge>}
                     {!e.cin && <Badge tone="warning">CIN</Badge>}
-                    {e.cnss_number && e.cin && <Badge tone="success">OK</Badge>}
+                    {!e.work_email?.trim() && <Badge tone="warning" title={t("emp.workEmail.hint")}>E-mail</Badge>}
+                    {e.work_email?.trim() && !isValidEmail(e.work_email) && <Badge tone="destructive">E-mail ✗</Badge>}
+                    {e.cnss_number && e.cin && e.work_email?.trim() && isValidEmail(e.work_email) && <Badge tone="success">OK</Badge>}
                   </div>
                 </Td>
                 <Td className="text-right">
@@ -360,6 +430,14 @@ export default function Employees() {
       </Card>
 
       {editing && <EmployeeDrawer emp={editing} onSaved={ensureVisible} onClose={() => setEditing(null)} />}
+      {manualReport && (
+        <ManualImportDialog
+          fileName={manualFileName}
+          report={manualReport}
+          onClose={() => { setManualReport(null); setManualFileName(""); }}
+          onConfirm={confirmManualImport}
+        />
+      )}
       {syncPlan && s.odoo && (
         <OdooSyncDialog
           plan={syncPlan}
@@ -378,6 +456,102 @@ export default function Employees() {
           onRun={runImport}
         />
       )}
+    </div>
+  );
+}
+
+/* ---------------- Rapport d'analyse du formulaire manuel FR/AR ---------------- */
+function ManualImportDialog({
+  fileName, report, onClose, onConfirm,
+}: {
+  fileName: string;
+  report: ManualParseResult;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  const errors = report.issues.filter((i) => i.severity === "error");
+  const warnings = report.issues.filter((i) => i.severity === "warning");
+  const errorRows = new Set(errors.map((i) => `${i.sheet}:${i.row}`));
+  return (
+    <div className="fixed inset-0 z-50 flex justify-center bg-foreground/40 p-4 overflow-y-auto" onClick={onClose}>
+      <div className="my-8 h-fit w-full max-w-4xl rounded-lg bg-card p-4 shadow-2xl sm:p-6" onClick={(e) => e.stopPropagation()}>
+        <div className="mb-4 flex items-start justify-between">
+          <div>
+            <h2 className="text-lg font-display flex items-center gap-2">
+              <UploadCloud size={18} className="text-sage" /> Analyse du formulaire rempli
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Fichier « {fileName} » · {report.stats.rowsRead} fiche(s) lue(s) · {report.stats.rowsOk} valide(s) · {report.stats.rowsError} en erreur · {report.stats.warnings} alerte(s) · {report.stats.dependentsLinked} ayant(s) droit rattaché(s){report.stats.dependentsOrphan ? ` · ${report.stats.dependentsOrphan} orphelin(s)` : ""}.
+              Seules les lignes SANS erreur seront importées. Les lignes en erreur sont ignorées : corrigez-les dans Excel et réimportez.
+            </p>
+          </div>
+          <Button variant="ghost" size="icon" onClick={onClose}><X size={18} /></Button>
+        </div>
+
+        <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <SummaryCell label="Fiches lues" value={report.stats.rowsRead} tone="muted" />
+          <SummaryCell label="Valides" value={report.stats.rowsOk} tone="sage" />
+          <SummaryCell label="En erreur" value={report.stats.rowsError} tone="destructive" />
+          <SummaryCell label="Alertes" value={report.stats.warnings} tone="warning" />
+        </div>
+
+        {report.employees.length > 0 && (
+          <div className="mb-4 max-h-56 overflow-y-auto rounded-md border scrollbar-thin">
+            <Table>
+              <thead className="sticky top-0 bg-card">
+                <tr>
+                  <Th>Ligne</Th><Th>Salarié</Th><Th>Contrat / Embauche</Th><Th>Salaire / e-mails</Th><Th>État</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.employees.map((r) => {
+                  const bad = errorRows.has(`SALARIES:${r.row}`);
+                  return (
+                    <tr key={r.row} className="align-top">
+                      <Td className="text-muted-foreground">L{r.row}</Td>
+                      <Td className="font-medium">{r.employee.first_name} {r.employee.last_name}{r.employee.matricule ? ` · ${r.employee.matricule}` : ""}{r.dependents.length ? ` · ${r.dependents.length} ayant(s) droit` : ""}</Td>
+                      <Td className="text-xs text-muted-foreground">{r.employee.contract_type} · {r.employee.hire_date || "—"}</Td>
+                      <Td className="text-xs text-muted-foreground">
+                        {r.data["monthly_salary"] || "—"} DH · {r.employee.work_email || "pro : —"} · {r.employee.personal_email || "perso : —"}
+                      </Td>
+                      <Td>{bad ? <Badge tone="destructive">Erreur</Badge> : <Badge tone="sage">Valide</Badge>}</Td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </Table>
+          </div>
+        )}
+
+        {(errors.length > 0 || warnings.length > 0) && (
+          <div className="mb-4 max-h-64 space-y-1 overflow-y-auto rounded-md border border-border/60 bg-muted/20 p-3 text-xs scrollbar-thin">
+            {errors.map((i, k) => (
+              <p key={`e${k}`} className="flex items-start gap-1.5 text-destructive">
+                <AlertTriangle size={12} className="mt-0.5 shrink-0" />
+                <span><b>L{i.row} · {i.sheet} · {i.column}</b> — {i.messageFr} <span className="text-muted-foreground">« {i.value} »</span></span>
+              </p>
+            ))}
+            {warnings.map((i, k) => (
+              <p key={`w${k}`} className="flex items-start gap-1.5 text-muted-foreground">
+                <AlertTriangle size={12} className="mt-0.5 shrink-0 text-warning" />
+                <span><b>L{i.row} · {i.sheet} · {i.column}</b> — {i.messageFr} <span className="text-muted-foreground">« {i.value} »</span></span>
+              </p>
+            ))}
+          </div>
+        )}
+
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-xs text-muted-foreground">
+            Import non destructif (mêmes clés que l'Odoo : lien, matricule, CIN, homonyme unique). RIB masqué dans le rapport.
+          </p>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={onClose}>Annuler</Button>
+            <Button variant="sage" onClick={onConfirm} disabled={report.stats.rowsOk === 0}>
+              <CheckCircle2 size={16} /> Importer {report.stats.rowsOk} fiche(s)
+            </Button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
@@ -724,8 +898,12 @@ function EmployeeDrawer({ emp, onClose, onSaved }: { emp: Employee; onClose: () 
     onSaved?.(saved); // garde le salarié visible même s'il vient d'être marqué « sorti »
     onClose();
   }
+  // N° CNSS : format réel exigé (9 chiffres) — un contenu non conforme REFUSE
+  // l'enregistrement (le champ ne laisse rien passer d'invalide vers la paie/BDS).
+  const cnssRefused = cnssRefusalKey("salarie", f.cnss_number);
   function save() {
     if (!f.first_name.trim() || !f.last_name.trim()) return;
+    if (cnssRefusalKey("salarie", f.cnss_number)) return; // refusé : corriger le N° CNSS
     setPinFor("save");
   }
   function commitRemove() {
@@ -760,8 +938,8 @@ function EmployeeDrawer({ emp, onClose, onSaved }: { emp: Employee; onClose: () 
           <Field label={t("emp.cin")} hint={!f.cin ? t("emp.cin.hint") : undefined}>
             <Input value={f.cin ?? ""} onChange={(e) => set({ cin: e.target.value })} />
           </Field>
-          <Field label={t("doc.cnss")} hint={!f.cnss_number ? t("emp.cnss.hint") : undefined}>
-            <Input value={f.cnss_number ?? ""} onChange={(e) => set({ cnss_number: e.target.value })} />
+          <Field label={t("doc.cnss")} hint={cnssRefused ? t(cnssRefused) : (!f.cnss_number ? t("emp.cnss.hint") : t("emp.cnss.format"))}>
+            <Input value={f.cnss_number ?? ""} onChange={(e) => set({ cnss_number: e.target.value })} placeholder="Ex. 123456789" />
           </Field>
           <Field label={t("emp.contractType")}>
             <Select value={f.contract_type} onChange={(e) => set({ contract_type: e.target.value as ContractType })}>
@@ -810,7 +988,79 @@ function EmployeeDrawer({ emp, onClose, onSaved }: { emp: Employee; onClose: () 
             </Select>
           </Field>
           <Field label={t("emp.phone")}><Input value={f.phone ?? ""} onChange={(e) => set({ phone: e.target.value })} /></Field>
+          <Field
+            label={t("emp.workEmail")}
+            hint={
+              !f.work_email?.trim()
+                ? t("emp.workEmail.hint")
+                : !isValidEmail(f.work_email)
+                  ? t("emp.workEmail.invalid")
+                  : undefined
+            }
+          >
+            <Input
+              type="email"
+              value={f.work_email ?? ""}
+              placeholder="prenom.nom@pepinierebelkora.com"
+              onChange={(e) => set({ work_email: e.target.value })}
+            />
+            {(() => {
+              const ref = f.first_name.trim() && f.last_name.trim()
+                ? findWorkspaceReference(f.first_name, f.last_name)
+                : null;
+              const sugg = suggestDomainCorrection(f.work_email);
+              return (
+                <>
+                  {ref && normalizeEmail(f.work_email) !== ref.email && (
+                    <button
+                      type="button"
+                      className="mt-1 text-xs text-primary hover:underline"
+                      title="Référence Workspace observée (capture du 06/10/2026) — rapprochement par nom exact, jamais automatique."
+                      onClick={() => set({ work_email: ref.email })}
+                    >
+                      {t("emp.workEmail.useRef")} : {ref.email}
+                    </button>
+                  )}
+                  {sugg && (
+                    <p className="mt-1 text-xs text-warning">
+                      {t("emp.workEmail.typo")} « {sugg} » ?
+                    </p>
+                  )}
+                </>
+              );
+            })()}
+          </Field>
+          <Field label="E-mail personnel (souvent Gmail)" hint={!f.personal_email?.trim() ? "Contact de secours — ne sert jamais à l'envoi des bulletins." : !isValidEmail(f.personal_email) ? "E-mail invalide." : undefined}>
+            <Input type="email" value={f.personal_email ?? ""} placeholder="prenom.nom@gmail.com" onChange={(e) => set({ personal_email: e.target.value })} />
+          </Field>
+          <Field label="Contact urgence (nom + lien)"><Input value={f.emergency_contact ?? ""} placeholder="Fatima — épouse" onChange={(e) => set({ emergency_contact: e.target.value })} /></Field>
+          <Field label="Tél urgence"><Input value={f.emergency_phone ?? ""} placeholder="06XXXXXXXX" onChange={(e) => set({ emergency_phone: e.target.value })} /></Field>
+          <Field label="Lieu de naissance"><Input value={f.birth_place ?? ""} onChange={(e) => set({ birth_place: e.target.value })} /></Field>
+          <Field label="Nationalité"><Input value={f.nationality ?? ""} placeholder="Marocaine" onChange={(e) => set({ nationality: e.target.value })} /></Field>
+          <Field label="Sexe (M/F)">
+            <Select value={f.gender ?? ""} onChange={(e) => set({ gender: (e.target.value || undefined) as "M" | "F" | undefined })}>
+              <option value="">—</option>
+              <option value="M">M</option>
+              <option value="F">F</option>
+            </Select>
+          </Field>
+          <Field label="Conjoint (nom)"><Input value={f.spouse_name ?? ""} onChange={(e) => set({ spouse_name: e.target.value })} /></Field>
+          <Field label="Ville"><Input value={f.city ?? ""} onChange={(e) => set({ city: e.target.value })} /></Field>
         </div>
+        {(f.dependents_detail?.length ?? 0) > 0 && (
+          <div className="mt-4 rounded-lg border border-border/60 bg-muted/30 p-3">
+            <p className="text-sm font-semibold">Ayants droit ({f.dependents_detail!.length}) — détail importé du formulaire FR/AR</p>
+            <ul className="mt-2 space-y-1 text-sm">
+              {f.dependents_detail!.map((d, i) => (
+                <li key={i} className="flex flex-wrap gap-2">
+                  <span className="font-medium">{d.full_name}</span>
+                  <span className="text-muted-foreground">· {d.link}{d.birth_date ? ` · ${dateFr(d.birth_date)}` : ""}</span>
+                  <Badge tone={d.fiscally_dependent ? "sage" : "muted"}>{d.fiscally_dependent ? "à charge" : "non à charge"}</Badge>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         {/* Sortie des effectifs — alimente le registre des mouvements et le certificat de travail
             (art. 24 : date d'entrée, date de sortie, postes occupés). Distincte du terme prévu
@@ -872,6 +1122,12 @@ function EmployeeDrawer({ emp, onClose, onSaved }: { emp: Employee; onClose: () 
           </p>
         )}
 
+        {cnssRefused && (
+          <p className="mt-5 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
+            {t(cnssRefused)} Enregistrement impossible tant que le N° CNSS n'est pas corrigé (ou vidé).
+          </p>
+        )}
+
         <div className="mt-6 flex items-center justify-between">
           {!isNew ? (
             <Button variant="ghost" onClick={remove} className="text-destructive" disabled={!pinConfigured}><Trash2 size={15} /> {t("btn.delete")}</Button>
@@ -880,8 +1136,8 @@ function EmployeeDrawer({ emp, onClose, onSaved }: { emp: Employee; onClose: () 
             <Button variant="outline" onClick={onClose}>{t("btn.cancel")}</Button>
             <Button
               onClick={save}
-              disabled={!pinConfigured}
-              title={pinConfigured ? "Le code de validation à 4 chiffres sera demandé." : "Définir d'abord le code de validation dans Paramètres."}
+              disabled={!pinConfigured || !!cnssRefused}
+              title={cnssRefused ? t(cnssRefused) : pinConfigured ? "Le code de validation à 4 chiffres sera demandé." : "Définir d'abord le code de validation dans Paramètres."}
             >
               {t("btn.save")}
             </Button>

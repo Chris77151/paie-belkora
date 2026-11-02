@@ -22,7 +22,7 @@ import type { Employee, Firm } from "@/data/types";
 import type { NonDeclarePayment } from "./non-declares";
 import { amountToWordsFr, asciiSpaces, dateFr } from "./format";
 import { capitalMad } from "./firm-legal";
-import { firmLogoPath, loadLogo, type LoadedLogo } from "./pdf-kit";
+import { firmLogoPath, loadLogo, tableMargin, type LoadedLogo } from "./pdf-kit";
 
 export interface EmargementLine {
   n: number;
@@ -128,6 +128,20 @@ export function buildEmargementLines(
 export function fmtJours(j: number): string {
   return (Math.round(j * 10) / 10).toFixed(1).replace(".", ",");
 }
+
+/**
+ * Dimensions des cadres de signature / émargement — EXPORTÉES pour verrouiller
+ * par test qu'on ne les rétrécit plus : une case à signer ou à empreinte trop
+ * petite rend la fiche inexploitable sur le chantier (signature illisible,
+ * pouce qui déborde). `rowMinHeight` = hauteur minimale de CHAQUE ligne du
+ * tableau (les cases 8/9 suivent) ; `cellInset` = marge intérieure du cadre
+ * pointillé ; `bottomBoxH` = hauteur des 4 blocs de signature du bas de fiche.
+ */
+export const SIGN_FRAMES = {
+  rowMinHeight: 15,
+  cellInset: 2,
+  bottomBoxH: 24,
+};
 
 /** Totaux purs de la fiche : total NET, salariés émargés (payés), sous-total par section. */
 export function emargementTotals(lines: EmargementLine[]): {
@@ -397,17 +411,21 @@ export async function buildEmargementPdf(d: EmargementData): Promise<jsPDF> {
       5: { halign: "right", cellWidth: 20 },
       6: { halign: "right", cellWidth: 18 },
       7: { halign: "right", cellWidth: 22 },
-      8: { cellWidth: 21 },
-      9: { cellWidth: 22 },
+      // Cases Signature / Empreinte élargies : hauteur minimale garantie pour
+      // signer ou apposer l'empreinte (voir SIGN_FRAMES, verrouillé par test).
+      8: { cellWidth: 21, minCellHeight: SIGN_FRAMES.rowMinHeight },
+      9: { cellWidth: 22, minCellHeight: SIGN_FRAMES.rowMinHeight },
     },
-    margin: { left: M, right: M, top: headerH, bottom: 20 },
+    // Réserve basse = zone du pied (filet à 282) : aucune ligne ne descend sous 273.
+    margin: tableMargin(M, headerH),
     didDrawPage: (hook) => {
       const n = hook.pageNumber;
       if (n > 1) drawHeader(n);
       drawFooter(n);
       drawAccent(n === 1 ? tableTop : headerH, 280);
     },
-    // Cadres pointillés Signature / Empreinte à remplir à la main, comme le modèle.
+    // Cadres pointillés Signature / Empreinte à remplir à la main, comme le modèle —
+    // dimensionnés par SIGN_FRAMES pour rester réellement utilisables au stylo / pouce.
     didDrawCell: (hook) => {
       if (hook.section !== "body") return;
       if (hook.column.index !== 8 && hook.column.index !== 9) return;
@@ -415,10 +433,11 @@ export async function buildEmargementPdf(d: EmargementData): Promise<jsPDF> {
       if (raw.some((c) => typeof c === "object" && c !== null && /Sous-total|TOTAL/.test((c as { content?: string }).content ?? ""))) return;
       if (String(hook.cell.raw ?? "").trim() !== "") return;
       const { x, y: cy, width, height } = hook.cell;
+      const m = SIGN_FRAMES.cellInset;
       doc.setDrawColor(160);
       doc.setLineWidth(0.2);
       doc.setLineDashPattern([0.8, 0.8], 0);
-      doc.roundedRect(x + 1.5, cy + 1.5, width - 3, height - 3, 1.5, 1.5);
+      doc.roundedRect(x + m, cy + m, width - 2 * m, height - 2 * m, 1.5, 1.5);
       doc.setLineDashPattern([], 0);
     },
   });
@@ -447,19 +466,26 @@ export async function buildEmargementPdf(d: EmargementData): Promise<jsPDF> {
   yy = para(arrete, yy, 10) + 1;
   yy = para(`Fait à ${d.lieu || "…"}, le ${dateFr(d.datePaiement)}.`, yy, 10) + 2;
 
-  // Quatre blocs de signature, comme le modèle.
-  need(30);
+  // Quatre blocs de signature ENCADRÉS (pointillés), comme le modèle mais en cases
+  // réellement utilisables (voir SIGN_FRAMES) : titre, cadre à signer, mention.
+  need(40);
   const colW = CW / 4;
+  const boxW = colW - 6;
+  const boxH = SIGN_FRAMES.bottomBoxH;
   const sigs = ["L'agent de paie", "Le chef de chantier", "Le témoin", "Pour l'employeur"];
   doc.setFont("helvetica", "bold").setFontSize(9);
-  sigs.forEach((t, i) => doc.text(asciiSpaces(t), M + i * colW + 1, yy));
-  yy += 8;
-  doc.setFont("helvetica", "normal").setFontSize(9);
-  sigs.forEach((_, i) => doc.text("...............", M + i * colW + 1, yy));
-  yy += 5;
-  doc.setFontSize(8);
-  sigs.forEach((_, i) => doc.text(asciiSpaces("Nom, date et signature"), M + i * colW + 1, yy));
-  yy += 7;
+  sigs.forEach((t, i) => doc.text(asciiSpaces(t), M + i * colW + 3, yy));
+  yy += 6;
+  doc.setDrawColor(160);
+  doc.setLineWidth(0.2);
+  doc.setLineDashPattern([1, 1], 0);
+  sigs.forEach((_, i) => {
+    doc.roundedRect(M + i * colW + 3, yy, boxW, boxH, 1.5, 1.5);
+  });
+  doc.setLineDashPattern([], 0);
+  doc.setFont("helvetica", "italic").setFontSize(7.5);
+  sigs.forEach((_, i) => doc.text(asciiSpaces("Nom, date et signature"), M + i * colW + 5, yy + boxH - 2.5));
+  yy += boxH + 5;
 
   need(14);
   yy = para(

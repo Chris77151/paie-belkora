@@ -11,7 +11,7 @@ import { getParams } from "./params";
 import { amountToWordsFr, asciiSpaces, dateFr, periodLabel } from "./format";
 import { firmDescriptor, firmLegalLine } from "./firm-legal";
 import { paletteForFirm, type PayslipPalette, type RGB } from "./brand-color";
-import { firmLogoPath, loadLogo } from "./pdf-kit";
+import { firmLogoPath, loadLogo, tableMargin } from "./pdf-kit";
 import { DOC_TITLES } from "./doc-titles";
 import type { LeaveBalance, LeaveSource } from "./leave-balance";
 
@@ -278,7 +278,7 @@ export async function buildPayslipDoc(v: PayslipView): Promise<jsPDF> {
       styles: { fontSize: 8, halign: "center", lineColor: [200, 205, 195], textColor: INK, cellPadding: 1.6 },
       headStyles: { fillColor: headFill, textColor: 255, fontStyle: "bold", fontSize: 7.5 },
       columnStyles: Object.fromEntries(widths.map((w, i) => [i, { cellWidth: w }])),
-      margin: { left: M, right: M },
+      margin: tableMargin(M),
     });
     return (doc as any).lastAutoTable.finalY;
   };
@@ -337,7 +337,7 @@ export async function buildPayslipDoc(v: PayslipView): Promise<jsPDF> {
       3: { cellWidth: 34, halign: "right" },
       4: { cellWidth: 34, halign: "right" },
     },
-    margin: { left: M, right: M },
+    margin: tableMargin(M),
     didParseCell: (data) => {
       const kind = rows[data.row.index]?.kind;
       if (kind === "bold") { data.cell.styles.fontStyle = "bold"; data.cell.styles.fillColor = TINT; }
@@ -369,7 +369,7 @@ export async function buildPayslipDoc(v: PayslipView): Promise<jsPDF> {
         3: { cellWidth: 26, halign: "right" },
         4: { cellWidth: 30, halign: "right" },
       },
-      margin: { left: M, right: M },
+      margin: tableMargin(M),
       didParseCell: (data) => {
         if (emp[data.row.index]?.kind === "bold") { data.cell.styles.fontStyle = "bold"; data.cell.styles.fillColor = TINT; }
       },
@@ -396,7 +396,7 @@ export async function buildPayslipDoc(v: PayslipView): Promise<jsPDF> {
     styles: { fontSize: 8, halign: "center", lineColor: [214, 218, 208], textColor: INK, cellPadding: 1.4 },
     headStyles: { fillColor: [245, 247, 241], textColor: INK, fontStyle: "bold", fontSize: 7.4 },
     columnStyles: { 0: { fontStyle: "bold", halign: "left" }, 10: { halign: "right", fontStyle: "bold" } },
-    margin: { left: M, right: M },
+    margin: tableMargin(M),
     didParseCell: (data) => {
       if (data.section === "body" && data.column.index === 10) {
         data.cell.styles.fillColor = LIME; data.cell.styles.textColor = [255, 255, 255];

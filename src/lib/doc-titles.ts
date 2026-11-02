@@ -27,6 +27,10 @@ export const DOC_TITLES = {
   livrePaie: "Livre de paie",
   /** Registre des mouvements de main-d'œuvre (staff-register-export.ts). */
   registreMouvements: "Registre des mouvements de main-d'œuvre",
+  /** Fiche salarié vierge (employee-form-export.ts). */
+  ficheSalarie: "Fiche d'informations salarié",
+  /** Rapport consolidé de paie du groupe (consolidated-report-export.ts). */
+  consolide: "Rapport consolidé de paie — groupe",
 } as const;
 
 export type DocTitleKey = keyof typeof DOC_TITLES;

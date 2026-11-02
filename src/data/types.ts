@@ -38,7 +38,7 @@ export interface Firm {
   email?: string;
   regime: Regime;
   logo_path?: string;
-  /** Couleur de marque (hex, ex. « #97BC62 ») — spectre des bulletins. Vide = palette Miya du LaTeX mbd-style. */
+  /** Couleur de marque (hex, ex. « #52B788 ») — spectre des bulletins. Vide = palette Miya du gabarit officiel mbd-style.sty v1.1. */
   brand_color?: string;
   /** Template LaTeX du BULLETIN (conservé pour compatibilité ; plus édité depuis Paramètres). */
   payslip_template_latex?: string;
@@ -94,6 +94,18 @@ export interface OdooConfig {
   apiKey: string; // clé API / mot de passe
 }
 
+/** Ayant droit / personne à charge déclarée sur la fiche manuelle (détail du compteur `dependents`). */
+export interface EmployeeDependent {
+  /** Nom et prénom de l'ayant droit. */
+  full_name: string;
+  /** Lien : conjoint, enfant, parent, autre. */
+  link: string;
+  /** Date de naissance ISO « AAAA-MM-JJ » (vide si inconnue). */
+  birth_date?: string;
+  /** Compte-t-il pour les déductions IR (case « à charge » cochée) ? */
+  fiscally_dependent: boolean;
+}
+
 export interface Employee {
   id: string;
   firm_id: string;
@@ -103,6 +115,12 @@ export interface Employee {
   cin?: string;
   cnss_number?: string;
   birth_date?: string;
+  /** Lieu de naissance (formulaire manuel FR/AR). */
+  birth_place?: string;
+  /** Nationalité (défaut : Marocaine si vide à l'analyse, jamais inventée à l'import). */
+  nationality?: string;
+  /** Sexe : M / F (formulaire manuel, registre, documents RH). */
+  gender?: "M" | "F";
   hire_date: string;
   contract_type: ContractType;
   contract_end?: string;
@@ -111,10 +129,35 @@ export interface Employee {
   base_hourly_rate: number;
   monthly_hours: number;
   marital_status?: string;
+  /** Nom du conjoint (formulaire manuel, B — situation familiale). */
+  spouse_name?: string;
+  /** CIN du conjoint (recoupement, jamais bloquant). */
+  spouse_cin?: string;
   dependents: number;
+  /** Détail des personnes à charge (feuille PERSONNES_A_CHARGE). `dependents` reste la source paie. */
+  dependents_detail?: EmployeeDependent[];
   bank_rib?: string;
   phone?: string;
+  /**
+   * E-mail professionnel du salarié — canal de distribution des bulletins de paie PDF.
+   * Saisi dans la fiche salarié, importable depuis Odoo (`hr.employee.work_email`).
+   * Absent = distribution papier / à compléter (bloque l'envoi automatique).
+   * Donnée personnelle (loi 09-08) : usage strictement limité à la remise du bulletin.
+   */
+  work_email?: string;
+  /**
+   * E-mail PERSONNEL du salarié (souvent Gmail) — recueilli sur le formulaire manuel FR/AR.
+   * Distinct de `work_email` : ne sert JAMAIS à l'envoi automatique des bulletins, uniquement
+   * de contact de secours (ex. salarié sans adresse pro). Donnée loi 09-08.
+   */
+  personal_email?: string;
+  /** Personne à prévenir en cas d'urgence (nom + lien, ex. « Fatima — épouse »). */
+  emergency_contact?: string;
+  /** Téléphone d'urgence (proche, pas le salarié). */
+  emergency_phone?: string;
   address?: string;
+  /** Ville de résidence (formulaire manuel). */
+  city?: string;
   is_active: boolean;
   hazardous_site?: boolean; // site BTP/dangereux -> contrôle mineur
   /** Exonération CNSS/AMO/AF/TFP (dispositif ANAPEC/stage). Défaut : droit commun. */
@@ -303,8 +346,45 @@ export interface LoginEvent {
 export type DocType =
   | "bulletin" | "attestation" | "contrat" | "disciplinaire" | "rupture" | "mineurs"
   | "declaration_cnss" | "regularisation";
-/** Format/canal de production. */
-export type DocFormat = "pdf" | "html" | "apercu" | "latex" | "bds" | "print";
+/** Format/canal de production. `email` = bulletin PDF distribué par e-mail (traçabilité d'envoi). */
+export type DocFormat = "pdf" | "html" | "apercu" | "latex" | "bds" | "print" | "email";
+
+/* ---- Distribution des bulletins de paie (envoi + accusé de réception) ----
+ * Une distribution = la preuve qu'un bulletin VALIDÉ/DÉCLARÉ a été réellement remis
+ * au salarié par e-mail (PDF archivé tel quel, empreinte SHA-256, horodatage, auteur).
+ * L'accusé de réception est demandé poliment au destinataire et confirmé manuellement
+ * à réception de sa réponse (le client mail positionne l'en-tête Disposition-Notification).
+ */
+export type DistributionStatus = "envoye" | "accuse" | "relance";
+
+export interface PayslipDistribution {
+  id: string;
+  firm_id: string;
+  period_id: string;
+  employee_id: string;
+  year: number;
+  month: number;
+  /** Adresse réellement utilisée pour l'envoi (copie figée — un changement ultérieur de fiche ne réécrit pas l'histoire). */
+  recipient_email: string;
+  /** Nom affiché du salarié au moment de l'envoi. */
+  recipient_name: string;
+  /** Bulletin concerné (nom du fichier PDF remis). */
+  bulletin_filename: string;
+  /** Empreinte SHA-256 du PDF exactement remis (preuve d'intégrité, non-répudiation). */
+  bulletin_sha256: string;
+  /** ISO — horodatage de l'envoi. */
+  sent_at: string;
+  /** Identifiant (username) du compte qui a envoyé. */
+  sent_by?: string;
+  /** Statut : envoyé → accusé (à réception de la réponse du salarié) → relance si besoin. */
+  status: DistributionStatus;
+  /** ISO — horodatage de l'accusé de réception (confirmation manuelle). */
+  acknowledged_at?: string;
+  /** Qui a confirmé l'AR (username). */
+  acknowledged_by?: string;
+  /** Note libre — ex. « AR reçu par retour e-mail le … », « relancé le … ». */
+  ack_note?: string;
+}
 
 /**
  * Un document réellement généré depuis l'application (bulletin, attestation, déclaration…).
@@ -614,6 +694,9 @@ export type RiskActionStatus = "a_lancer" | "en_cours" | "fait" | "abandonne";
  * Plan de traitement d'un risque (référentiel ou saisi). Un plan sans responsable nommé ni
  * échéance datée n'est pas un plan : les deux champs sont donc portés explicitement.
  */
+/** Horizon de suivi d'une action : CT ≤ 1 mois, MT ≤ 6 mois, LT > 6 mois. */
+export type RiskHorizon = "CT" | "MT" | "LT";
+
 export interface RiskAction {
   id: string;
   firm_id: string;
@@ -623,6 +706,11 @@ export interface RiskAction {
   owner: string;
   /** Échéance ISO « AAAA-MM-JJ ». */
   due: string;
+  /**
+   * Horizon de suivi (court / moyen / long terme). Optionnel pour compatibilité
+   * avec les plans saisis avant : absent = à classer (affiché « — »).
+   */
+  horizon?: RiskHorizon;
   status: RiskActionStatus;
   /** Avancement déclaré, 0-100. */
   progress: number;
@@ -657,10 +745,58 @@ export interface RiskSnapshot {
 }
 
 /**
+ * Mouvement de caisse d'un chantier / d'une entité (journal des fonds).
+ *
+ * Tient le livre que ni les versements (par salarié) ni les pièces (preuves)
+ * ne tiennent seuls : QUI a mis COMBIEN, QUAND, par QUEL moyen, et POUR QUOI.
+ * Un montant inconnu reste `null` ([À COMPLÉTER]) — jamais 0, jamais deviné.
+ * Un mouvement n'est NI une paie (aucune charge, aucune déclaration), NI une
+ * pièce : la preuve scannée éventuelle vit dans `PayrollAttachment` et le
+ * mouvement la pointe via `proofId` (rapprochement sans double compte).
+ */
+export type CashMoveSens = "in" | "out";
+export type CashMoveKind =
+  | "alimentation" // fonds reçus pour payer (mise à disposition constatée)
+  | "complement" // appoint ajouté par le payeur depuis sa propre caisse
+  | "remboursement" // remboursement d'avances (ex. avances Abderrahim)
+  | "versement_agrege" // sortie déclarée en bloc par le payeur, détail par salarié en attente
+  | "transfert_wafacash" // transfert Wafacash à un distributeur (ex. Mostafa)
+  | "frais_wafacash" // frais du transfert (charge, hors paie — jamais du salaire)
+  | "transfert_cashplus" // transfert Cash Plus à un distributeur (ex. Mostafa, Youssef)
+  | "frais_cashplus" // frais du transfert Cash Plus (charge, hors paie — jamais du salaire)
+  | "reliquat" // reliquat constaté chez un distributeur (à justifier / restituer)
+  | "autre";
+
+export interface CashMovement {
+  id: string;
+  firm_id: string;
+  year: number;
+  month: number; // 1-12
+  /** Jour réel du mouvement (ISO « AAAA-MM-JJ »). */
+  date: string;
+  sens: CashMoveSens;
+  kind: CashMoveKind;
+  /** Montant en DH. `null` = montant inconnu ([À COMPLÉTER]) — exclu des totaux. */
+  montant?: number | null;
+  /** Acteur : Khalifa, Youssef, Nihad, Mostafa, Mariyam, Abderrahim… */
+  acteur?: string;
+  /** Canal du mouvement. */
+  mode?: "especes" | "virement" | "cheque" | "wafacash" | "cashplus";
+  /** Site / chantier concerné (libre, ex. « Pépinière et Gotion » si mixte avéré). */
+  site?: string;
+  /** Id d'une pièce justificative (`PayrollAttachment`) quand le scan existe. */
+  proofId?: string;
+  /** Contexte : référence fiche, quinzaine, ventilation à préciser, [À COMPLÉTER]… */
+  note?: string;
+  created_at: string; // ISO
+  created_by?: string;
+}
+
+/**
  * Nature d'une pièce jointe de paie (périmètre entité × période, pas salarié).
  * - `emargement_signee` : fiche d'émargement SIGNÉE par les salariés (preuve de paiement).
  * - `mise_a_disposition` : fonds mis à disposition pour payer (rapprochement avec le versé).
- * - `livre_paie_manuel` : livre de paie MANUEL signé, tenu à la main (preuve côté déclarés).
+ * - `livre_paie_manuel` : livre de paie MANUEL signé, tenu à la main (preuve côté déclarés, art. 371-373).
  */
 export type PayrollAttachmentKind = "emargement_signee" | "mise_a_disposition" | "livre_paie_manuel";
 
@@ -725,6 +861,11 @@ export interface AppState {
   loginEvents?: LoginEvent[];
   /** Journal des documents générés (traçabilité + KPI), borné aux plus récents. */
   docGenerations?: DocGenEvent[];
+  /**
+   * Distributions des bulletins de paie par e-mail (preuve d'envoi + accusé de réception).
+   * Une entrée = un bulletin remis à un salarié pour une période. Borné aux plus récents.
+   */
+  payslipDistributions?: PayslipDistribution[];
   /** Dernier rapport d'audit RIB (par société), masqué. */
   bankAudit?: BankAuditEvent[];
   /** Base de référence des RIB validés (empreintes) pour la détection d'écart. */
@@ -743,4 +884,6 @@ export interface AppState {
   nonDeclarePayments?: import("@/lib/non-declares").NonDeclarePayment[];
   /** Pièces justificatives de paie (fiches signées, mises à disposition, livre manuel). */
   payrollAttachments?: PayrollAttachment[];
+  /** Journal des mouvements de caisse par entité et par mois (dossier « Bilan de caisse »). */
+  cashMovements?: CashMovement[];
 }

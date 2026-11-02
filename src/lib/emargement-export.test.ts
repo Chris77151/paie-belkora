@@ -5,7 +5,7 @@ import { amountToWordsFr } from "./format";
 import {
   buildEmargementLines, buildEmargementPdf, defaultEmargementNumero,
   emargementFileName, emargementSuffix, emargementTotals, fmtJours,
-  paymentCat, paymentSection,
+  paymentCat, paymentSection, SIGN_FRAMES,
 } from "./emargement-export";
 
 const miya = {
@@ -80,6 +80,14 @@ describe("fiche d'émargement — modèle et déclinaisons", () => {
     expect(amountToWordsFr(21842)).toBe("Vingt et un mille huit cent quarante-deux dirhams");
     expect(amountToWordsFr(19906)).toBe("Dix-neuf mille neuf cent six dirhams");
     expect(amountToWordsFr(41748)).toBe("Quarante et un mille sept cent quarante-huit dirhams");
+  });
+
+  it("cadres Signature / Empreinte : dimensions utilisables verrouillées (anti-rétrécissement)", () => {
+    // Une case à signer ou à empreinte trop petite rend la fiche inexploitable
+    // sur le chantier : ces minima ne doivent plus jamais baisser.
+    expect(SIGN_FRAMES.rowMinHeight).toBeGreaterThanOrEqual(14);
+    expect(SIGN_FRAMES.bottomBoxH).toBeGreaterThanOrEqual(20);
+    expect(SIGN_FRAMES.cellInset).toBeGreaterThanOrEqual(1.5);
   });
 
   it("PDF entité CPU : construit sans erreur (en-tête Contribuable Personne Unique)", async () => {

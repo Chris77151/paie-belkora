@@ -10,7 +10,9 @@
  *   - « H / F » est le CODE de paie journalier (Cat.), pas un sexe déclaré → repris tel quel en note.
  *
  * HYPOTHÈSES EXPLICITES (pas de pièces) :
- *   - Mois d'enregistrement 10/2026 (fiche numérotée « -10- », payée le 05/10/2026).
+ *   - Rattachement 09/2026 Q2 — la quinzaine 20/09–03/10/2026 EST la Q2 de
+ *     septembre (référentiel QUINZAINES_REELLES) ; le paiement du 05/10/2026
+ *     ne déplace pas le rattachement (la fiche fait foi, pas la date de remise).
  *   - Date d'embauche = 20/09/2026 (1er jour de la quinzaine, journaliers) ; contrat CDD.
  *   - Taux horaire = préremplissage SMIG du régime (comme la création manuelle) — le MONTANT
  *     RÉEL payé vit dans le versement, jamais dans ce taux.
@@ -21,12 +23,14 @@
 import type { AppState, Employee } from "@/data/types";
 import { getParams } from "./params";
 import { buildPayment, type NonDeclarePayment } from "./non-declares";
+import { ndMatchKey } from "./employee-dedupe";
 
 export const FICHE_REF = "12/EM-2026-10-MIYA";
 export const FICHE_FIRM_ID = "firm_miya";
 export const FICHE_YEAR = 2026;
-// OCTOBRE : fiche numérotée « -10- », payée le 05/10/2026 (quinzaine 20/09–03/10).
-export const FICHE_MONTH = 10;
+// SEPTEMBRE Q2 : quinzaine 20/09–03/10 rattachée au mois 09/2026
+// (référentiel QUINZAINES_REELLES ; paiement 05/10/2026, période exacte en note).
+export const FICHE_MONTH = 9;
 export const FICHE_SITE = "Sidi Yahya";
 export const FICHE_CHANTIER = "Travaux exterieur - Sidi Yahya";
 export const FICHE_PAID_AT = "2026-10-05";
@@ -86,8 +90,7 @@ export const FICHE_NEANT_NAMES = [
 
 export const FICHE_TOTAL = 21842;
 
-const norm = (s: string): string => s.trim().replace(/\s+/g, " ").toLowerCase();
-const empKey = (firmId: string, name: string): string => `${firmId}::${norm(name)}`;
+const empKey = (firmId: string, name: string): string => ndMatchKey(firmId, name);
 
 export interface FicheImportSummary {
   employeesAdded: number;
@@ -106,10 +109,10 @@ export function ensureFicheEmargementSidiYahya(s: AppState): FicheImportSummary 
     employeesAdded: 0, employeesReused: 0, paymentsAdded: 0, paymentsSkippedDeclared: 0, totalNet: 0,
   };
   const employees: Employee[] = (s.employees = s.employees ?? []);
-  // Correction mois 09→10/2026 : les versements de septembre de cette fiche sont
-  // SUPPRIMÉS avant réimport en octobre (zéro doublon entre les deux mois).
+  // Correction 10→09/2026 : les versements d'octobre de cette fiche sont
+  // SUPPRIMÉS avant réimport en septembre Q2 (zéro doublon entre les deux mois).
   s.nonDeclarePayments = (s.nonDeclarePayments ?? []).filter(
-    (x) => !(x.created_by === `import-fiche-${FICHE_REF}` && x.month === 9 && x.year === FICHE_YEAR),
+    (x) => !(x.created_by === `import-fiche-${FICHE_REF}` && x.month === 10 && x.year === FICHE_YEAR),
   );
   const payments: NonDeclarePayment[] = s.nonDeclarePayments;
   // Garde-fou : sans l'entité MIYA, aucun rattachement possible — on n'importe rien.
@@ -127,7 +130,8 @@ export function ensureFicheEmargementSidiYahya(s: AppState): FicheImportSummary 
     const nn = String(i + 1).padStart(2, "0");
     const tokens = row.name.trim().split(/\s+/);
     const firstName = tokens[0] ?? row.name;
-    const lastName = tokens.slice(1).join(" ") || "—";
+    // Nom de famille inconnu : laissé VIDE (jamais de placeholder qui casserait l'appariement).
+    const lastName = tokens.slice(1).join(" ");
     const key = empKey(FICHE_FIRM_ID, row.name);
 
     let emp = byKey.get(key);
@@ -161,7 +165,7 @@ export function ensureFicheEmargementSidiYahya(s: AppState): FicheImportSummary 
       return;
     }
 
-    const payId = `ndp-sy-2026-10-${nn}`;
+    const payId = `ndp-sy-2026-09-${nn}`;
     if (paymentIds.has(payId)) return;
     const pay: NonDeclarePayment = buildPayment({
       id: payId,
@@ -169,12 +173,14 @@ export function ensureFicheEmargementSidiYahya(s: AppState): FicheImportSummary 
       employee_id: emp.id,
       year: FICHE_YEAR,
       month: FICHE_MONTH,
+      quinzaine: "Q2",
+      periode: "du 20/09/2026 au 03/10/2026",
       jours: row.jours,
       brut_verse: row.montantDu,
       avance_deduite: 0, // colonne « Avances » à « — » sur toute la fiche
       mode: "especes",
       section: "OUVRIERS SIDI YAHYA",
-      note: `Fiche ${FICHE_REF} — quinzaine 20/09/2026–03/10/2026 (payé le 05/10/2026, enregistré en 10/2026) — Cat. ${row.cat} — ${FICHE_SITE} / ${FICHE_CHANTIER}`,
+      note: `Fiche ${FICHE_REF} — quinzaine 20/09/2026–03/10/2026, Q2 septembre (payé le 05/10/2026, enregistré en 09/2026) — Cat. ${row.cat} — ${FICHE_SITE} / ${FICHE_CHANTIER}`,
       created_at: `${FICHE_PAID_AT}T00:00:00.000Z`,
       created_by: `import-fiche-${FICHE_REF}`,
     });

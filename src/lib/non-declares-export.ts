@@ -67,10 +67,12 @@ export function downloadPeriodCsv(
   year: number,
   month: number,
 ): void {
-  const head = "periode;matricule;nom;prenom;cin;jours;brut_verse;avance;net_verse;mode;note";
+  const head = "periode;rattachement;periode_fiche;matricule;nom;prenom;cin;jours;brut_verse;avance;net_verse;mode;note";
   const lines = rows.map(({ emp, pay }) =>
     [
       `${year}-${String(month).padStart(2, "0")}`,
+      `${pay.year}-${String(pay.month).padStart(2, "0")}${pay.quinzaine ? ` ${pay.quinzaine}` : ""}`,
+      pay.periode ?? "",
       emp.matricule ?? "", `${emp.last_name}`, `${emp.first_name}`, emp.cin ?? "",
       String(pay.jours), String(pay.brut_verse), String(pay.avance_deduite ?? 0),
       String(pay.net_verse), pay.mode, (pay.note ?? "").replace(/;/g, ","),
@@ -94,6 +96,8 @@ export function downloadPeriodXlsx(
   const ws1 = XLSX.utils.json_to_sheet(
     rows.map(({ emp, pay }) => ({
       Periode: `${year}-${String(month).padStart(2, "0")}`,
+      Rattachement: `${pay.year}-${String(pay.month).padStart(2, "0")}${pay.quinzaine ? ` ${pay.quinzaine}` : ""}`,
+      PeriodeFiche: pay.periode ?? "",
       Matricule: emp.matricule ?? "",
       Nom: emp.last_name,
       Prenom: emp.first_name,

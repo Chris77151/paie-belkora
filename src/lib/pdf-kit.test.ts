@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { jsPDF } from "jspdf";
+import autoTable from "jspdf-autotable";
 import type { Firm } from "@/data/types";
 import {
   CW,
@@ -9,16 +10,29 @@ import {
   HEAD_RUN,
   M,
   PT2MM,
+  TITLE_CHAR_SPACE,
   W,
+  anchorBottom,
+  drawFooter,
+  drawFullHeader,
+  drawSignatureRight,
+  drawDocHead,
+  drawTitleBox,
   ensure,
+  ensureBlock,
   escapeHtml,
   firmLogoPath,
   firmPalette,
   layoutRuns,
   lineHeight,
+  newPage,
   parseRuns,
+  reportTableStyles,
   runsToHtml,
   paintFooters,
+  tableMargin,
+  tableStyles,
+  wrapTitle,
   type Cursor,
 } from "./pdf-kit";
 
@@ -115,6 +129,132 @@ describe("ensure — pagination", () => {
   });
 });
 
+describe("newPage — pages suivantes avec haut de page", () => {
+  it("ajoute une page ET dessine l'en-tête courant (jamais de page nue)", () => {
+    const c = cursor(200);
+    newPage(c);
+    expect(c.page).toBe(2);
+    expect(c.doc.getNumberOfPages()).toBe(2);
+    expect(c.y).toBe(HEAD_RUN);
+  });
+});
+
+describe("ensureBlock — bas de page insécable", () => {
+  it("fait sauter la page quand le bloc signature n'y tient pas", () => {
+    const c = cursor(H - FOOT - 5);
+    ensureBlock(c, 34);
+    expect(c.page).toBe(2);
+    expect(c.y).toBe(HEAD_RUN);
+  });
+
+  it("ne pagine pas quand le bloc tient dans la page", () => {
+    const c = cursor(50);
+    ensureBlock(c, 34);
+    expect(c.page).toBe(1);
+    expect(c.y).toBe(50);
+  });
+});
+
+describe("drawDocHead — haut de page (titre + contexte)", () => {
+  it("avance le curseur sous le titre et ses lignes de contexte", () => {
+    const c = cursor(HEAD_RUN);
+    const before = c.y;
+    drawDocHead(c.doc, c.pal, c, "TITRE", ["Société — Site : X", "Version"]);
+    expect(c.doc.getNumberOfPages()).toBe(1);
+    expect(c.y).toBeGreaterThan(before);
+  });
+});
+
+describe("anchorBottom — signatures plaquées en bas de page", () => {
+  it("descend le curseur quand la page est presque vide (document d'une page)", () => {
+    const c = cursor(HEAD_RUN + 10);
+    anchorBottom(c, 64);
+    expect(c.page).toBe(1);
+    expect(c.y).toBeCloseTo(H - FOOT - 64, 2);
+  });
+
+  it("ne bouge pas quand la page est déjà bien remplie", () => {
+    const c = cursor(H - FOOT - 70);
+    anchorBottom(c, 64);
+    expect(c.y).toBeCloseTo(H - FOOT - 70, 6);
+  });
+
+  it("ne fait jamais passer le bloc sous le pied", () => {
+    const c = cursor(HEAD_RUN + 10);
+    anchorBottom(c, 64);
+    expect(c.y + 64).toBeLessThanOrEqual(H - FOOT + 0.01);
+  });
+});
+
+describe("wrapTitle — capitales espacées sans dépassement", () => {
+  it("aucune ligne rendue ne dépasse la largeur utile, interlettrage inclus", () => {
+    const doc = new jsPDF({ unit: "mm", format: "a4" });
+    doc.setFont("times", "bold").setFontSize(21);
+    const title = "[CNDP-PTG] CONSENTEMENT — POINTAGE ET CONTRÔLE DES HORAIRES — FADWA SEMLANI";
+    for (const line of wrapTitle(doc, title, 21, CW)) {
+      expect(doc.getTextWidth(line) + TITLE_CHAR_SPACE * line.length).toBeLessThanOrEqual(CW + 0.01);
+    }
+  });
+
+  it("ne perd aucun mot à la découpe", () => {
+    const doc = new jsPDF({ unit: "mm", format: "a4" });
+    const title = "[CNDP-PTG] CONSENTEMENT — POINTAGE ET CONTRÔLE DES HORAIRES — FADWA SEMLANI";
+    expect(wrapTitle(doc, title, 21, CW).join(" ")).toBe(title.toUpperCase());
+  });
+
+  it("un titre court tient sur une seule ligne", () => {
+    const doc = new jsPDF({ unit: "mm", format: "a4" });
+    expect(wrapTitle(doc, "BULLETIN DE PAIE", 21, CW)).toHaveLength(1);
+  });
+});
+
+describe("drawSignatureRight — bloc signature officiel (nom à droite, filet 6 cm)", () => {
+  it("pose le bloc sans changer de page ni descendre sous le pied", () => {
+    const c = cursor(100);
+    drawSignatureRight(c.doc, c.pal, c, "Miya BELKORA", "Gérante");
+    expect(c.page).toBe(1);
+    expect(c.y).toBeGreaterThan(100);
+    expect(c.y).toBeLessThanOrEqual(H - FOOT + 1);
+  });
+});
+
+describe("variante rapport — marges 1,5 cm sans changer les documents existants", () => {
+  it("tableStyles garde 22 mm par défaut et accepte 15 mm", () => {
+    const pal = firmPalette(firm);
+    expect(tableStyles(pal).margin).toMatchObject({ left: 22, right: 22 });
+    expect(tableStyles(pal, 15).margin).toMatchObject({ left: 15, right: 15 });
+  });
+
+  it("reportTableStyles : Times, zébrage teinté mono-teinte, marges paramétrables", () => {
+    const pal = firmPalette(firm);
+    const st = reportTableStyles(pal, 15);
+    expect(st.styles).toMatchObject({ font: "times", fontSize: 10 });
+    expect(st.headStyles).toMatchObject({ fontSize: 10 });
+    expect(st.alternateRowStyles).toMatchObject({ fillColor: [...pal.tint] });
+    expect(st.margin).toMatchObject({ left: 15, right: 15 });
+  });
+
+  it("en-tête, titre et pied acceptent la marge rapport sans erreur", () => {
+    const doc = new jsPDF({ unit: "mm", format: "a4" });
+    const pal = firmPalette(firm);
+    const y0 = drawFullHeader(doc, firm, null, pal, 15);
+    expect(y0).toBeGreaterThan(0);
+    const y1 = drawTitleBox(doc, pal, "TITRE", y0, "sous-titre", 15);
+    expect(y1).toBeGreaterThan(y0);
+    drawFooter(doc, firm, pal, 1, 1, 15);
+    paintFooters(doc, firm, pal, 15);
+    expect(doc.getNumberOfPages()).toBe(1);
+  });
+
+  it("le curseur propage la marge (newPage + drawDocHead)", () => {
+    const c = cursor(200);
+    c.m = 15;
+    newPage(c);
+    expect(c.y).toBe(HEAD_RUN);
+    expect(c.page).toBe(2);
+  });
+});
+
 describe("paintFooters — numérotation a posteriori", () => {
   it("pose un pied sur chaque page, y compris celles ajoutées en cours de rendu", () => {
     const doc = new jsPDF({ unit: "mm", format: "a4" });
@@ -122,6 +262,60 @@ describe("paintFooters — numérotation a posteriori", () => {
     doc.addPage();
     paintFooters(doc, firm, firmPalette(firm));
     expect(doc.getNumberOfPages()).toBe(3);
+  });
+});
+
+describe("tableMargin — réserve de pied anti-débordement", () => {
+  it("réserve la zone du pied (FOOT) en bas, tête courante en haut", () => {
+    expect(tableMargin()).toMatchObject({ left: M, right: M, top: HEAD_RUN, bottom: FOOT });
+    expect(tableMargin(15)).toMatchObject({ left: 15, right: 15, bottom: FOOT });
+    expect(tableMargin(M, 24)).toMatchObject({ top: 24, bottom: FOOT });
+  });
+
+  it("les deux socles de tableaux portent la réserve (aucun margin sans bottom)", () => {
+    const pal = firmPalette(firm);
+    expect(tableStyles(pal).margin).toMatchObject({ bottom: FOOT });
+    expect(tableStyles(pal, 15).margin).toMatchObject({ bottom: FOOT });
+    expect(reportTableStyles(pal, 15).margin).toMatchObject({ bottom: FOOT });
+  });
+
+  it("régression page 7/9 : aucune cellule n'entre dans la zone du pied, sur aucune page", () => {
+    const doc = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
+    const pal = firmPalette(firm);
+    // Cas réel : colonne « Acteur / Note » à texte long, comme le journal de caisse.
+    const longNote =
+      "Khalifa / Youssef - 3attach (libellé obscur, à clarifier avec le pointeur - 109,0 / 763 DH) " +
+      "- date de remise non renseignée sur la décharge (fin de période par défaut).";
+    const maxYByPage = new Map<number, number>();
+    autoTable(doc, {
+      startY: 30,
+      head: [["Date", "Sens", "Nature", "Montant", "Acteur / Note"]],
+      body: Array.from({ length: 40 }, (_, i) => [
+        "2026-10-17", "Sortie", "autre", "763", `${longNote} (#${i + 1})`,
+      ]),
+      ...reportTableStyles(pal, 15),
+      columnStyles: {
+        0: { cellWidth: 24 },
+        1: { cellWidth: 18 },
+        2: { cellWidth: 36 },
+        3: { cellWidth: 26, halign: "right" },
+        4: { cellWidth: "auto" },
+      },
+      margin: tableMargin(15),
+      // Sonde : bas de chaque cellule dessinée, page par page.
+      didDrawCell: (d) => {
+        const page = (d as unknown as { pageNumber: number }).pageNumber;
+        const cell = (d as unknown as { cell: { y: number; height: number } }).cell;
+        maxYByPage.set(page, Math.max(maxYByPage.get(page) ?? 0, cell.y + cell.height));
+      },
+    });
+    // Pagination engagée, et sur CHAQUE page le contenu reste au-dessus du pied.
+    expect(doc.getNumberOfPages()).toBeGreaterThan(1);
+    const limit = doc.internal.pageSize.getHeight() - FOOT;
+    expect(maxYByPage.size).toBe(doc.getNumberOfPages());
+    for (const [page, maxY] of maxYByPage) {
+      expect(maxY, `page ${page}`).toBeLessThanOrEqual(limit);
+    }
   });
 });
 

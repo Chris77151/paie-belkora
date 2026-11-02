@@ -24,6 +24,7 @@ import type {
   PayrollAttachment,
   Payslip,
   PayrollPeriod,
+  PayslipDistribution,
   WorkAccident,
   DocumentRequest,
   DocumentRequestStatus,
@@ -37,7 +38,17 @@ import { seed, SUPER_ADMIN, MIYA_RH_LATEX_TEMPLATE } from "./seed";
 import { ensureFicheEmargementSidiYahya } from "@/lib/import-fiche-sidi-yahya";
 import { ensureFicheEmargementChakir } from "@/lib/import-fiche-chakir";
 import { ensureFicheEmargementPepiniere } from "@/lib/import-fiche-pepiniere";
+import { ensureFicheMbdQ1 } from "@/lib/import-fiche-mbd-q1-0619-sept";
+import { ensureFicheCkQ1 } from "@/lib/import-fiche-ck-q1-0619-sept";
+import { ensureFichePbQ1 } from "@/lib/import-fiche-pb-q1-0619-sept";
+import { ensureFicheKenitra0417 } from "@/lib/import-fiche-kenitra-04-17-oct";
+import { ensureDecharge0417 } from "@/lib/import-decharge-04-17-oct";
+import { ensureCaisseOctobre2026 } from "@/lib/import-caisse-oct2026";
+import { ensureCaisseCashplus2810 } from "@/lib/import-caisse-29oct-cashplus";
 import { backfillPeriodes } from "@/lib/non-declares";
+import { backfillWorkspaceEmails } from "@/lib/email-utils";
+import { purgeInvalidCnss } from "@/lib/cnss-utils";
+import { duplicateNameKey, mergeDuplicateEmployees } from "@/lib/employee-dedupe";
 import { isSupabaseConfigured, loadRemoteState, saveRemoteState } from "@/lib/supabase";
 
 const KEY = "gca-paie-rh-state-v1";
@@ -96,6 +107,7 @@ export function migrate(s: AppState): AppState {
     }
   }
   // Backfill des champs ajoutés après la 1re écriture localStorage.
+  if (!Array.isArray(s.payslipDistributions)) s.payslipDistributions = [];
   if (s.currentRole == null) s.currentRole = "firm_admin";
   if (s.bankAudit == null) s.bankAudit = [];
   if (s.bankBaseline == null) s.bankBaseline = [];
@@ -112,18 +124,59 @@ export function migrate(s: AppState): AppState {
   if (!Array.isArray(s.extraYears)) s.extraYears = [];
   if (!Array.isArray(s.nonDeclarePayments)) s.nonDeclarePayments = [];
   if (!Array.isArray(s.payrollAttachments)) s.payrollAttachments = [];
+  if (!Array.isArray(s.cashMovements)) s.cashMovements = [];
   // Fiche d'émargement Sidi Yahya 20/09–03/10/2026 : import idempotent des 33
   // versements de septembre (rejoué sans doublon, ignore les déjà immatriculés).
   ensureFicheEmargementSidiYahya(s);
   // Fiche d'émargement CHAKIR 20/09–03/10/2026 : 17 versements de septembre
   // (entité créée depuis la fiche si absente, lignes non salariales exclues).
   ensureFicheEmargementChakir(s);
-  // Fiche d'émargement Pépinière 20/09–03/10/2026 : 50 versements de septembre
-  // (17 CHAKIR + 33 MIYA, mêmes lignes ; ignorée si l'entité est absente).
+  // Fiche d'émargement Pépinière 20/09–03/10/2026 : consolidation de caisse des
+  // 17 CHAKIR + 33 MIYA (mêmes lignes) — 0 versement ajouté, 50 doublons
+  // ignorés (skill emargement-realite). Ignorée si l'entité est absente.
   ensureFicheEmargementPepiniere(s);
+  // Fiches d'émargement Q1 septembre 06–19/09/2026 (Kénitra) : MBD 34 versements,
+  // CHAKIR 3, Pépinière 6 — rattachées en 09/2026 Q1 (référentiel QUINZAINES_REELLES).
+  // Idempotents : rejoués sans doublon, ignorent les déjà immatriculés CNSS.
+  ensureFicheMbdQ1(s);
+  ensureFicheCkQ1(s);
+  ensureFichePbQ1(s);
+  // Fiche de pointage Kenitra 04/10–17/10/2026 : 108 versements d'octobre
+  // (69 actifs + 39 payés/démissionnés soldés, non-salarial exclu).
+  ensureFicheKenitra0417(s);
+  // Décharge de remise d'espèces 04–17/10/2026 v2 : le REMIS prime sur le DÛ —
+  // corrige les versements Kenitra vers les montants remis (traçabilité
+  // pointage → décharge en note), non salarial au journal de caisse.
+  // Idempotent : marqueur en note, saisie manuelle postérieure préservée.
+  ensureDecharge0417(s);
   // Quinzaines toujours précisées : rattache les versements importés à leur
-  // quinzaine (Q1 + libellé exact de la fiche), idempotent.
+  // quinzaine du mois 10 (Q1 + libellé exact de la fiche), idempotent.
   backfillPeriodes(s);
+  // Dossier de caisse octobre 2026 (vagues Youssef 21-22/10 + lot Wafacash
+  // 23/10, Q2) : 14 versements détaillés rattachés aux fiches existantes
+  // (Miya/Chakir/Pépinière), 3 sorties licenciement du 23/10, journal des
+  // mouvements de fonds (montants inconnus = [À COMPLÉTER], jamais 0).
+  // Idempotent : rejoué sans doublon, ignore les déjà immatriculés CNSS.
+  ensureCaisseOctobre2026(s);
+  // Lot Cash Plus du 28/10/2026 (messages Nihad 29/10 + 2 reçus) : salaire
+  // Mostafa Baddi 2 800 (Q2 octobre, CHAKIR) + complément Bouchaib 1 700 via
+  // Youssef (Sidi Yahya) + 4 mouvements (2 transferts + 2 frais 47, charges).
+  // Idempotent : rejoué sans doublon, ignore les déjà immatriculés CNSS.
+  ensureCaisseCashplus2810(s);
+  // N° CNSS non conformes déjà saisis : repérés et SUPPRIMÉS (salarié ≠ 9 chiffres,
+  // affiliation ≠ 7 chiffres) — un faux numéro, pire qu'une absence, faisait passer
+  // des non-immatriculés pour déclarés. Idempotent. Exécuté AVANT le remplissage
+  // des e-mails pour qu'une fiche assainie puisse recevoir sa référence.
+  purgeInvalidCnss(s);
+  // E-mails professionnels : renseigne les fiches SANS e-mail depuis la capture
+  // Workspace du 06/10/2026 (15 comptes `pepinierebelkora.com` vérifiés),
+  // sans jamais écraser un e-mail déjà saisi (Odoo ou manuel). Idempotent.
+  backfillWorkspaceEmails(s.employees ?? []);
+  // Doublons d'import Odoo : même société + même nom, sans conflit d'identité →
+  // fusionnés en un seul (le plus correct : score, lien Odoo, CNSS), références
+  // repointées. Les homonymes distingués (CIN/matricule divergents) sont laissés
+  // intacts. Idempotent.
+  mergeDuplicateEmployees(s);
   // Comptes utilisateurs : garantir la présence ET les credentials du super utilisateur.
   // Le compte racine est « indestructible » (cf. seed.ts) : par conception anti-lockout,
   // ses identifiants documentés font autorité. On réaffirme donc depuis le seed son
@@ -438,6 +491,20 @@ export const actions = {
       s.nonDeclarePayments = (s.nonDeclarePayments ?? []).filter((p) => p.id !== id);
     });
   },
+  /** Enregistre (ou remplace à id égal) un mouvement de caisse du dossier « Bilan de caisse ». */
+  upsertCashMovement(m: import("@/data/types").CashMovement) {
+    set((s) => {
+      s.cashMovements = s.cashMovements ?? [];
+      const i = s.cashMovements.findIndex((x) => x.id === m.id);
+      if (i >= 0) s.cashMovements[i] = m;
+      else s.cashMovements.push(m);
+    });
+  },
+  removeCashMovement(id: string) {
+    set((s) => {
+      s.cashMovements = (s.cashMovements ?? []).filter((m) => m.id !== id);
+    });
+  },
   /* ---- Pièces justificatives de paie (fiches signées, mises à disposition, livre manuel) ---- */
   /**
    * Enregistre la fiche d'une pièce de paie déposée (id, horodatage et auteur
@@ -519,7 +586,9 @@ export const actions = {
   },
   /**
    * Fusionne des salariés importés. Appariement par priorité : lien Odoo (_odoo_id), puis matricule,
-   * puis CIN. `updateFields` (import « à la carte ») restreint la mise à jour d'un salarié EXISTANT
+   * puis CIN, puis nom normalisé UNIQUE dans la société (anti-doublon : une fiche manuelle sans
+   * matricule/CIN retrouvée par son seul nom — jamais en cas d'homonymes, l'unicité l'exclut).
+   * `updateFields` (import « à la carte ») restreint la mise à jour d'un salarié EXISTANT
    * aux SEULS champs choisis, et NON DESTRUCTIVE (une valeur Odoo vide n'écrase jamais l'app). Sans
    * `updateFields`, comportement historique (tous les champs importés). Un nouveau salarié est ajouté
    * en entier dans les deux cas.
@@ -530,13 +599,24 @@ export const actions = {
     set((s) => {
       for (const emp of list) {
         const oid = (emp as Employee & { _odoo_id?: number })._odoo_id;
-        const i = s.employees.findIndex(
+        let i = s.employees.findIndex(
           (e) =>
             e.firm_id === emp.firm_id &&
             ((oid != null && (e as Employee & { _odoo_id?: number })._odoo_id === oid) ||
               (emp.matricule && e.matricule === emp.matricule) ||
               (emp.cin && e.cin === emp.cin)),
         );
+        if (i < 0) {
+          // Dernier filet : un seul homonyme exact dans la société → c'est lui
+          // (fiche manuelle antérieure sans clés, import Odoo avec clés).
+          const key = duplicateNameKey(emp.first_name, emp.last_name);
+          if (key) {
+            const same = s.employees.filter(
+              (e) => e.firm_id === emp.firm_id && duplicateNameKey(e.first_name, e.last_name) === key,
+            );
+            if (same.length === 1) i = s.employees.indexOf(same[0]);
+          }
+        }
         if (i >= 0) {
           const existing = s.employees[i];
           if (updateFields && updateFields.length) {
@@ -669,6 +749,69 @@ export const actions = {
     set((s) => {
       s.docGenerations = [];
     }, { admin: true });
+  },
+  /* ---- Distribution des bulletins par e-mail (preuve d'envoi + AR) ---- */
+  /**
+   * Consigne l'envoi d'un bulletin PDF à un salarié. L'horodatage et l'auteur sont
+   * estampillés ici (comme `recordDocGeneration`). Idempotent par période+salarié :
+   * un ré-envoi met à jour la trace existante (nouvelle empreinte, nouveau statut).
+   */
+  recordDistribution(input: Omit<PayslipDistribution, "id" | "sent_at" | "sent_by" | "status"> & { status?: PayslipDistribution["status"] }): string {
+    const existing = state.payslipDistributions?.find(
+      (d) => d.period_id === input.period_id && d.employee_id === input.employee_id,
+    );
+    const now = new Date().toISOString();
+    const by = sessionUsername();
+    if (existing) {
+      const id = existing.id;
+      set((s) => {
+        const d = (s.payslipDistributions ?? []).find((x) => x.id === id);
+        if (d) {
+          d.recipient_email = input.recipient_email;
+          d.recipient_name = input.recipient_name;
+          d.bulletin_filename = input.bulletin_filename;
+          d.bulletin_sha256 = input.bulletin_sha256;
+          d.sent_at = now;
+          d.sent_by = by;
+          d.status = input.status ?? "envoye";
+          d.acknowledged_at = undefined;
+          d.acknowledged_by = undefined;
+        }
+      });
+      return id;
+    }
+    const evt: PayslipDistribution = {
+      ...input, id: uid("dist"), sent_at: now, sent_by: by, status: input.status ?? "envoye",
+    };
+    set((s) => {
+      s.payslipDistributions = [...(s.payslipDistributions ?? []), evt].slice(-2000);
+    });
+    return evt.id;
+  },
+  /**
+   * Confirme l'accusé de réception d'une distribution (à la réception de la réponse
+   * du salarié). Écriture normale : réservée aux rôles habilités (pas de lecture seule).
+   */
+  acknowledgeDistribution(id: string, note?: string) {
+    set((s) => {
+      const d = (s.payslipDistributions ?? []).find((x) => x.id === id);
+      if (d) {
+        d.status = "accuse";
+        d.acknowledged_at = new Date().toISOString();
+        d.acknowledged_by = sessionUsername();
+        if (note !== undefined) d.ack_note = note;
+      }
+    });
+  },
+  /** Repasse une distribution en « relance » (AR non reçu, nouvel envoi à prévoir). */
+  relanceDistribution(id: string, note?: string) {
+    set((s) => {
+      const d = (s.payslipDistributions ?? []).find((x) => x.id === id);
+      if (d) {
+        d.status = "relance";
+        if (note !== undefined) d.ack_note = note;
+      }
+    });
   },
   /* ---- Pièces justificatives (métadonnées ; binaire en IndexedDB) ---- */
   /**

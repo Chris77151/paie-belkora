@@ -7,6 +7,7 @@ import {
   Info,
   Lock,
   Printer,
+  Send,
   Sheet,
   SlidersHorizontal,
   Trash2,
@@ -41,6 +42,8 @@ import { payslipLeave } from "@/lib/leave-balance";
 import { buildSettlementReport } from "@/lib/payroll-settlement";
 import { exportSettlementPdf, exportSettlementXlsx } from "@/lib/payroll-settlement-export";
 import { PinPrompt } from "@/components/PinPrompt";
+import PayslipSendDialog from "@/components/PayslipSendDialog";
+import { isValidEmail } from "@/lib/email-utils";
 
 export default function Payroll() {
   const s = useStore();
@@ -152,6 +155,18 @@ export default function Payroll() {
     else validate();
   }
 
+  // Distribution des bulletins validés/déclarés par e-mail (bouton « Envoyer »).
+  const [sendOpen, setSendOpen] = useState(false);
+  const sendableCount = useMemo(
+    () => rows.filter((r) => isValidEmail(r.emp.work_email)).length,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rows.map((r) => `${r.emp.id}:${r.emp.work_email ?? ""}`).join("|")],
+  );
+  const distCount = useMemo(
+    () => (s.payslipDistributions ?? []).filter((d) => d.period_id === period?.id).length,
+    [s.payslipDistributions, period?.id],
+  );
+
   /** Remet une période verrouillée (validée/déclarée/payée) en brouillon : la saisie redevient modifiable. */
   function revertToDraft() {
     if (!period) return;
@@ -227,8 +242,21 @@ export default function Payroll() {
               <Button onClick={requestValidate} disabled={!canEdit} title={canEdit ? undefined : t("header.readonly.hint")}><Lock size={16} /> {t("pay.validate")}</Button>
             </>
           ) : (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button variant="outline" onClick={exportAll}><FileDown size={16} /> {t("pay.exportGroup")}</Button>
+              <Button
+                onClick={() => setSendOpen(true)}
+                disabled={!canEdit}
+                title={
+                  canEdit
+                    ? sendableCount === 0
+                      ? t("pay.send.noSendableHint")
+                      : `${t("pay.send.title")} — ${sendableCount}/${rows.length} ${t("pay.send.sendable")}${distCount > 0 ? ` · ${distCount} ${t("pay.send.traced")}` : ""}`
+                    : t("header.readonly.hint")
+                }
+              >
+                <Send size={16} /> {t("pay.send.title")} ({sendableCount}/{rows.length})
+              </Button>
               <Button variant="outline" onClick={revertToDraft} title={canEdit ? t("pay.revert.hint") : t("header.readonly.hint")} disabled={!canEdit}>
                 <Unlock size={16} /> {t("pay.revert")}
               </Button>
@@ -414,6 +442,18 @@ export default function Payroll() {
           action={t("pay.validate")}
           onSuccess={validate}
           onClose={() => setPinOpen(false)}
+        />
+      )}
+
+      {sendOpen && period && (
+        <PayslipSendDialog
+          firm={firm}
+          year={year}
+          month={month}
+          period={period}
+          rows={rows}
+          viewOf={view}
+          onClose={() => setSendOpen(false)}
         />
       )}
     </div>

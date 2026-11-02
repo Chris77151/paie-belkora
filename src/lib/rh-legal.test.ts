@@ -353,11 +353,11 @@ describe("Contrat RH — corps fidèle au gabarit MBD", () => {
     expect(html).not.toContain('class="titlebox"');
   });
 
-  it("rendu HTML : couleurs de la palette Miya = couleurs EXACTES du LaTeX mbd-style.sty", () => {
+  it("rendu HTML : couleurs de la palette Miya = couleurs EXACTES du gabarit officiel mbd-style.sty v1.1", () => {
     const html = renderLegalHtml(firm, buildContractDoc(contract())); // Miya : palette par défaut
-    expect(html).toContain("#2C5F2D"); // mbdvertfonce (titre, intitulés d'articles)
-    expect(html).toContain("#97BC62"); // mbdvertclair (filet d'accent, filet d'en-tête)
-    expect(html).toContain("#666666"); // mbdgris (texte secondaire)
+    expect(html).toContain("#1B4332"); // mbdvertfonce (titre, intitulés d'articles)
+    expect(html).toContain("#52B788"); // mbdvertclair (filet d'accent, filet d'en-tête)
+    expect(html).toContain("#6B7280"); // mbdmuted (texte secondaire)
     expect(html).toContain("var(--olive)"); // filet d'en-tête au vert médian, pas au vert foncé
   });
 

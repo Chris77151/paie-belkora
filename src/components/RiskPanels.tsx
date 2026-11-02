@@ -21,7 +21,9 @@ import {
 } from "@/components/ui/kit";
 import { dateFr } from "@/lib/format";
 import { cn } from "@/lib/cn";
-import type { CustomRisk, CustomRiskControl, RiskAction, RiskActionStatus, RiskSnapshot } from "@/data/types";
+import type { CustomRisk, CustomRiskControl, RiskAction, RiskActionStatus, RiskHorizon, RiskSnapshot } from "@/data/types";
+import { EVAL_ACTIONS, echeanceDate } from "@/lib/risk-evaluation-data";
+import { HORIZON_LABEL, horizonOfEvalEcheance } from "@/lib/risk-evaluation-io";
 
 const LEVEL_TONE: Record<RiskLevel, Parameters<typeof Badge>[0]["tone"]> = {
   faible: "success", modere: "sage", eleve: "warning", critique: "destructive",
@@ -375,20 +377,48 @@ const ACTION_STATUS: { value: RiskActionStatus; label: string }[] = [
  * deux sont donc obligatoires à l'enregistrement. Les risques hors appétence sans action, et les
  * actions en retard, sont signalés — c'est là que le plan se périme en silence.
  */
+const HORIZON_TONE: Record<RiskHorizon, Parameters<typeof Badge>[0]["tone"]> = {
+  CT: "warning", MT: "primary", LT: "muted",
+};
+
 export function ActionPlanCard({
-  firmId, plan, openRefs, asOf, canEdit,
+  firmId, plan, openRefs, allRefs, collaborators, asOf, canEdit,
 }: {
   firmId: string;
   plan: RiskAction[];
+  /** Risques hors appétence (à couvrir en priorité). */
   openRefs: string[];
+  /** Tous les refs de la cartographie (référentiel + saisis, pour lier l'action). */
+  allRefs: string[];
+  /** Collaborateurs assignables (noms des salariés de la société). */
+  collaborators: string[];
   asOf: string;
   canEdit: boolean;
 }) {
   const [draft, setDraft] = useState<RiskAction | null>(null);
+  const [horizonFilter, setHorizonFilter] = useState<"all" | RiskHorizon>("all");
   const covered = new Set(plan.filter((a) => a.status !== "abandonne").map((a) => a.risk_ref));
   const uncovered = openRefs.filter((r) => !covered.has(r));
   const isLate = (a: RiskAction) => !!a.due && a.due < asOf && a.status !== "fait" && a.status !== "abandonne";
   const late = plan.filter(isLate);
+  const shown = horizonFilter === "all" ? plan : plan.filter((a) => (a.horizon ?? "MT") === horizonFilter);
+  // Plan 2.4 du mémoire (16 actions) : seules les références sans action sont importables.
+  const missing24 = EVAL_ACTIONS.filter((a) => !covered.has(a.ref));
+
+  function importPlan24() {
+    if (missing24.length === 0) return;
+    if (!confirm(`Importer ${missing24.length} action(s) du plan 2.4 (responsable et échéance du mémoire) ?`)) return;
+    const now = new Date().toISOString();
+    for (const a of missing24) {
+      actions.upsertRiskAction({
+        id: uid("act"), firm_id: firmId, risk_ref: a.ref, action: a.titre,
+        owner: a.responsable, due: echeanceDate(asOf, a.echeance),
+        horizon: horizonOfEvalEcheance(a.echeance),
+        status: "a_lancer", progress: 0,
+        notes: `Objectif : ${a.objectif}`, created_at: now,
+      });
+    }
+  }
 
   return (
     <Card className="mb-6">
@@ -397,15 +427,35 @@ export function ActionPlanCard({
           <CardTitle className="flex items-center gap-2">
             <ListChecks size={16} className="text-primary" /> Plan de traitement — {plan.length} action(s)
           </CardTitle>
-          <Button
-            size="sm" variant="outline" disabled={!canEdit}
-            onClick={() => setDraft({
-              id: uid("act"), firm_id: firmId, risk_ref: openRefs[0] ?? "", action: "", owner: "",
-              due: "", status: "a_lancer", progress: 0, created_at: new Date().toISOString(),
-            })}
-          >
-            <Plus size={15} /> Ajouter une action
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Select
+              value={horizonFilter}
+              onChange={(ev) => setHorizonFilter(ev.target.value as typeof horizonFilter)}
+              className="w-auto text-xs"
+              title="Filtrer par horizon de suivi"
+            >
+              <option value="all">Tous horizons</option>
+              <option value="CT">{HORIZON_LABEL.CT}</option>
+              <option value="MT">{HORIZON_LABEL.MT}</option>
+              <option value="LT">{HORIZON_LABEL.LT}</option>
+            </Select>
+            <Button
+              size="sm" variant="sage" disabled={!canEdit || missing24.length === 0}
+              title={missing24.length === 0 ? "Toutes les actions du plan 2.4 sont déjà reprises" : `Reprendre ${missing24.length} action(s) du plan 2.4 du mémoire`}
+              onClick={importPlan24}
+            >
+              <Plus size={15} /> Plan 2.4 ({missing24.length})
+            </Button>
+            <Button
+              size="sm" variant="outline" disabled={!canEdit}
+              onClick={() => setDraft({
+                id: uid("act"), firm_id: firmId, risk_ref: openRefs[0] ?? allRefs[0] ?? "", action: "", owner: "",
+                due: "", horizon: "MT", status: "a_lancer", progress: 0, created_at: new Date().toISOString(),
+              })}
+            >
+              <Plus size={15} /> Ajouter une action
+            </Button>
+          </div>
         </div>
       </CardHeader>
       <CardContent>
@@ -422,14 +472,15 @@ export function ActionPlanCard({
           </p>
         )}
 
-        {plan.length === 0 ? (
+        {shown.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            Aucune action. Un risque hors appétence appelle un plan daté et affecté — sans quoi
-            l'acceptation est implicite, donc jamais assumée.
+            {plan.length === 0
+              ? "Aucune action. Un risque hors appétence appelle un plan daté et affecté — sans quoi l'acceptation est implicite, donc jamais assumée."
+              : "Aucune action sur cet horizon."}
           </p>
         ) : (
           <ul className="space-y-2">
-            {[...plan].sort((a, b) => a.due.localeCompare(b.due)).map((a) => (
+            {[...shown].sort((a, b) => a.due.localeCompare(b.due)).map((a) => (
               <li key={a.id} className="flex flex-wrap items-start gap-2 rounded-md border border-border/60 bg-muted/20 px-3 py-2.5">
                 <Badge tone="primary" className="num shrink-0">{a.risk_ref}</Badge>
                 <div className="min-w-0 flex-1">
@@ -448,6 +499,9 @@ export function ActionPlanCard({
                   </div>
                 </div>
                 <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  <Badge tone={HORIZON_TONE[a.horizon ?? "MT"]} title={HORIZON_LABEL[a.horizon ?? "MT"]}>
+                    {a.horizon ?? "—"}
+                  </Badge>
                   <Badge tone={a.status === "fait" ? "success" : a.status === "abandonne" ? "muted" : isLate(a) ? "destructive" : "warning"}>
                     {ACTION_STATUS.find((x) => x.value === a.status)?.label ?? a.status}
                   </Badge>
@@ -480,18 +534,41 @@ export function ActionPlanCard({
               <Button variant="ghost" size="icon" onClick={() => setDraft(null)}><X size={18} /></Button>
             </div>
             <div className="space-y-4">
-              <Field label="Risque traité" hint="Référence du référentiel (R01…) ou d'un risque saisi (L01…).">
-                <Input value={draft.risk_ref} onChange={(ev) => setDraft({ ...draft, risk_ref: ev.target.value.toUpperCase() })} />
+              <Field label="Risque traité" hint="Lié à la cartographie : les hors appétence d'abord.">
+                <Select value={draft.risk_ref} onChange={(ev) => setDraft({ ...draft, risk_ref: ev.target.value })}>
+                  {draft.risk_ref && !allRefs.includes(draft.risk_ref) && (
+                    <option value={draft.risk_ref}>{draft.risk_ref} (hors cartographie)</option>
+                  )}
+                  <optgroup label="Hors appétence — à couvrir en priorité">
+                    {openRefs.map((r) => <option key={r} value={r}>{r}</option>)}
+                  </optgroup>
+                  <optgroup label="Autres risques de la cartographie">
+                    {allRefs.filter((r) => !openRefs.includes(r)).map((r) => <option key={r} value={r}>{r}</option>)}
+                  </optgroup>
+                </Select>
               </Field>
               <Field label="Action">
                 <Textarea rows={3} value={draft.action} onChange={(ev) => setDraft({ ...draft, action: ev.target.value })} />
               </Field>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <Field label="Responsable" hint="Une personne nommée, pas un service.">
-                  <Input value={draft.owner} onChange={(ev) => setDraft({ ...draft, owner: ev.target.value })} />
+                <Field label="Responsable" hint="Un collaborateur nommé (liste des salariés), pas un service.">
+                  <Input
+                    value={draft.owner} list="risk-owner-list"
+                    onChange={(ev) => setDraft({ ...draft, owner: ev.target.value })}
+                  />
+                  <datalist id="risk-owner-list">
+                    {collaborators.map((c) => <option key={c} value={c} />)}
+                  </datalist>
                 </Field>
                 <Field label="Échéance">
                   <Input type="date" value={draft.due} onChange={(ev) => setDraft({ ...draft, due: ev.target.value })} />
+                </Field>
+                <Field label="Horizon de suivi" hint="CT ≤ 1 mois · MT ≤ 6 mois · LT > 6 mois.">
+                  <Select value={draft.horizon ?? "MT"} onChange={(ev) => setDraft({ ...draft, horizon: ev.target.value as RiskHorizon })}>
+                    <option value="CT">{HORIZON_LABEL.CT}</option>
+                    <option value="MT">{HORIZON_LABEL.MT}</option>
+                    <option value="LT">{HORIZON_LABEL.LT}</option>
+                  </Select>
                 </Field>
                 <Field label="État">
                   <Select value={draft.status} onChange={(ev) => setDraft({ ...draft, status: ev.target.value as RiskActionStatus })}>
