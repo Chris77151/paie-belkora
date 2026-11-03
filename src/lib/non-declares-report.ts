@@ -545,30 +545,31 @@ export async function buildMonthlyReportPdf(rep: MonthlyReport, firm: Firm): Pro
     for (const a of rep.alertes) note(`• ${a}`);
   }
 
-  sec(`Annexe — fiches preuves (telles quelles)${rep.preuves.length ? ` — ${rep.preuves.length} pièce(s)` : ""}`);
+  sec(`Annexe — index des preuves (originaux joints au dossier ZIP)${rep.preuves.length ? ` — ${rep.preuves.length} pièce(s)` : ""}`);
   if (!rep.preuves.length) {
     note("Aucune fiche preuve référencée sur cette période — déposez les scans dans Preuves de paie.");
   } else {
     autoTable(doc, {
       startY: cur.y,
-      head: [["Référence", "Période exacte", "Fichier tel quel", "Empreinte SHA-256"]],
+      head: [["Référence", "Période exacte", "Fichier original (voir ZIP)", "Empreinte SHA-256 complète"]],
       body: rep.preuves.map((p) => [
         pdfText(p.ref),
         pdfText(p.periodeExacte || "—"),
         pdfText(p.fichier),
-        p.sha256 ? `${p.sha256.slice(0, 16)}…` : "—",
+        pdfText(p.sha256 || "—"),
       ]),
       ...reportTableStyles(pal, RM),
+      styles: { ...reportTableStyles(pal, RM).styles, fontSize: 7 },
       columnStyles: {
-        0: { cellWidth: 42 },
-        1: { cellWidth: 38 },
-        2: { cellWidth: "auto" },
-        3: { cellWidth: 36 },
+        0: { cellWidth: 38 },
+        1: { cellWidth: 34 },
+        2: { cellWidth: 52 },
+        3: { cellWidth: 56 },
       },
       margin: tableMargin(RM),
     });
     afterTable(cur, 4);
-    note("Fichiers fournis avec l'application (dossier /preuves, voir feuille Preuves du classeur) + scans déposés dans Preuves de paie — à conserver avec ce rapport, 10 ans (art. 22 Code de commerce).");
+    note("Index seul : le présent PDF ne vaut pas preuve sans ses annexes. Originaux byte-identiques joints via « Dossier probant (ZIP) » : annexes/*.pdf + ANNEXE-INDEX.xlsx + LISEZ-MOI.txt, vérifiés SHA-256. Fichiers /preuves + scans Preuves de paie — à conserver avec ce rapport, 10 ans (art. 22 Code de commerce).");
   }
 
   paintFooters(doc, firm, pal, RM);

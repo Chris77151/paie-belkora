@@ -44,6 +44,7 @@ import {
   NON_DECLARE_MENTION, downloadPeriodCsv, downloadPeriodXlsx, downloadReceiptPdf,
 } from "@/lib/non-declares-export";
 import { buildMonthlyReport, exportMonthlyReportPdf, exportMonthlyReportXlsx } from "@/lib/non-declares-report";
+import { exportDossierProbantMensuel } from "@/lib/dossier-probant";
 import { joursTauxSuspect, tauxJournalierImplicite } from "@/lib/pointage-kenitra";
 import {
   buildEmargementLines, defaultEmargementNumero, downloadEmargementPdf,
@@ -103,6 +104,8 @@ export default function NonDeclares() {
   const pinConfigured = !!firm.validation_pin_hash;
   // Import pointage (PDF / Excel / CSV) : analyse profonde + pré-remplissage + preuve archivée.
   const [importOpen, setImportOpen] = useState(false);
+  const [zipBusy, setZipBusy] = useState(false);
+  const [zipMsg, setZipMsg] = useState("");
   // Retour du pré-remplissage : salarié introuvable → message (jamais de création silencieuse).
   const [prefillInfo, setPrefillInfo] = useState("");
 
@@ -276,10 +279,32 @@ export default function NonDeclares() {
         >
           <FileDown size={16} /> Rapport PDF
         </Button>
+        <Button
+          variant="outline"
+          disabled={zipBusy}
+          onClick={() => {
+            setZipBusy(true);
+            setZipMsg("");
+            void exportDossierProbantMensuel(buildMonthlyReport(s, firm.id, year, month), firm, s.payrollAttachments)
+              .then((r) => setZipMsg(
+                r.manquants.length
+                  ? `ZIP ${r.filename} : ${r.piecesJointes} originale(s) jointe(s), ${r.manquants.length} manquante(s) — voir LISEZ-MOI.txt.`
+                  : `ZIP ${r.filename} : ${r.piecesJointes} originale(s) jointe(s), vérifiées SHA-256.`,
+              ))
+              .catch((e) => setZipMsg(`Échec ZIP : ${(e as Error).message}`))
+              .finally(() => setZipBusy(false));
+          }}
+          title="Dossier probant : rapport PDF + Excel + annexes PDF d'origine byte-identiques vérifiées SHA-256 (jamais un tableau résumé)"
+        >
+          <FileDown size={16} /> {zipBusy ? "ZIP…" : "Dossier probant (ZIP)"}
+        </Button>
         <Button onClick={() => setImportOpen(true)} disabled={!canEdit} title={canEdit ? "Importer un pointage Google Sheets (PDF / Excel / CSV) : analyse en profondeur + pré-remplissage + preuve archivée" : "Lecture seule : import désactivé."}>
           <Upload size={16} /> Import pointage
         </Button>
       </PageHeader>
+      {zipMsg && (
+        <p className="mb-4 rounded-md border border-border/60 bg-muted/20 p-2.5 text-xs">{zipMsg}</p>
+      )}
 
       <Card className="mb-4 border-warning/40">
         <CardContent className="flex items-start gap-3 pt-5 text-sm">
