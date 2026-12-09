@@ -87,6 +87,23 @@ describe("payroll-settlement — état de règlement par mode", () => {
     expect(rep.total.count).toBe(3);
   });
 
+  it("jours travaillés : figés du bulletin, propagés lignes → modes → total", () => {
+    const st = state();
+    // Jours différenciés pour prouver l'addition réelle (pas un 26 constant).
+    st.payslips = [
+      slip("s1", "e1", st.employees[0], input({ days_worked: 26, advances: 500 })),
+      slip("s2", "e2", st.employees[1], input({ days_worked: 20 })),
+      slip("s3", "e3", st.employees[2], input({ days_worked: 13 })),
+    ];
+    const rep = buildSettlementReport(st, firm, 2026, 7);
+    expect(rep.rows.find((r) => r.matricule === "001")!.days).toBe(26);
+    expect(rep.rows.find((r) => r.matricule === "002")!.days).toBe(20);
+    expect(rep.rows.find((r) => r.matricule === "003")!.days).toBe(13);
+    expect(rep.byMode.find((m) => m.mode === "virement")!.days).toBe(39);
+    expect(rep.byMode.find((m) => m.mode === "especes")!.days).toBe(20);
+    expect(rep.total.days).toBe(59);
+  });
+
   it("export PDF : A4 portrait, non vide", async () => {
     const warnings: string[] = [];
     const orig = console.error;

@@ -122,10 +122,10 @@ describe("paie non-déclarée octobre 2026 — 3 entités", () => {
     expect(count("firm_miya", 9)).toBe(67);
     expect(count(chakirId, 9)).toBe(20);
     expect(count("firm_pep", 9)).toBe(6);
-    // Octobre : 108 (Kenitra 04–17/10, Q1) + 14 (lot Wafacash 23/10, Q2) + 2
-    // (lot Cash Plus 28/10 : Mostafa Baddi 2 800 + Bouchaib 1 700, Q2) chez CHAKIR ; rien ailleurs.
-    expect(count("firm_miya", 10)).toBe(0);
-    expect(count(chakirId, 10)).toBe(124);
+    // Octobre : 108 (Kenitra 04–17/10, Q1) + 14 (lot Wafacash 23/10, Q2) chez CHAKIR ;
+    // 2 (lot Cash Plus 28/10 MIYA : Mostafa Baddi 2 800 + Bouchaib 1 700, Q2) chez MIYA ; rien ailleurs.
+    expect(count("firm_miya", 10)).toBe(2);
+    expect(count(chakirId, 10)).toBe(122);
     expect(count("firm_pep", 10)).toBe(0);
     expect(s.nonDeclarePayments!.filter((p) => p.year === 2026 && p.month === 10).length).toBe(124);
     // Lot Wafacash : 14 versements Q2 tracés au transfert du 23/10/2026 à Mostafa (Q2 réelle 18–31/10).

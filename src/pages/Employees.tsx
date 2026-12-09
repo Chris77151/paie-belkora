@@ -36,6 +36,7 @@ import {
 import { PinPrompt } from "@/components/PinPrompt";
 import { AttachmentsPanel } from "@/components/AttachmentsPanel";
 import { dateFr, mad } from "@/lib/format";
+import { findDuplicateGroups } from "@/lib/employee-dedupe";
 import { getParams } from "@/lib/params";
 import { seniorityYears, seniorityRate, nextSeniorityMilestone } from "@/lib/payroll-engine";
 import { exportEmployeeFormPdf, exportEmployeeFormXlsx, previewManualFormHtml } from "@/lib/employee-form-export";
@@ -303,6 +304,8 @@ export default function Employees() {
         </Button>
         <Button onClick={newEmployee} disabled={!canEdit}><Plus size={16} /> {t("emp.new")}</Button>
       </PageHeader>
+
+      <DedupeCard firmId={firm.id} canEdit={canEdit} />
 
       <Card className="mb-4">
         <CardContent className="pt-5 flex flex-wrap gap-3 items-end">
@@ -1156,5 +1159,109 @@ function EmployeeDrawer({ emp, onClose, onSaved }: { emp: Employee; onClose: () 
       />
     )}
     </>
+  );
+}
+
+/**
+ * Assainissement des doublons Odoo (double/triple — ex. « Brahim Swafa »
+ * ND-PEP-03/CDD vs PB-104/CDI). Auto-fusionne les groupes sans conflit au clic,
+ * propose la fusion arbitrée pour les conflits faibles (matricule/site/poste,
+ * sans CIN/CNSS), et signale les conflits forts (CIN/CNSS = homonymes possibles,
+ * jamais fusionnés seuls). Idempotent.
+ */
+function DedupeCard({ firmId, canEdit }: { firmId: string; canEdit: boolean }) {
+  const s = useStore();
+  const [report, setReport] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const groups = useMemo(
+    () => findDuplicateGroups((s.employees ?? []).filter((e) => e.firm_id === firmId)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [s.employees, firmId],
+  );
+  if (groups.length === 0) return null;
+  const autoCount = groups.reduce((n, g) => n + g.mergeableIds.length, 0);
+  const softCount = groups.reduce((n, g) => n + g.softConflicts.length, 0);
+  const hardCount = groups.reduce((n, g) => n + g.conflicts.length, 0);
+
+  function cleanAuto() {
+    if (!confirm(`Fusionner ${autoCount} doublon(s) sans conflit (références repointées) ?`)) return;
+    const r = actions.dedupeNow();
+    setReport(`Assaini : ${r.merged} fusionné(s), ${r.repointed} référence(s) repointée(s), ${r.conflicts} conflit(s) à arbitrer.`);
+  }
+  function forceMerge(keeperId: string, dupIds: string[], label: string, field: string) {
+    if (!confirm(`Fusionner « ${label} » (conflit ${field}) ? À confirmer : c'est bien LA MÊME personne. Les vides du conservé seront complétés, les bulletins/congés repointés, le doublon supprimé.`)) return;
+    const r = actions.forceMergeGroup(keeperId, dupIds);
+    if (r.blocked) { alert(`Fusion refusée : conflit fort (${r.blocked}) — homonymes possibles, arbitrage hors fusion.`); return; }
+    setReport(`Fusionné : ${r.merged} fiche(s), ${r.repointed} référence(s) repointée(s).`);
+  }
+
+  return (
+    <Card className="mb-4 border-warning/40">
+      <CardContent className="pt-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm font-semibold flex items-center gap-2">
+            <AlertTriangle size={16} className="text-warning" />
+            Doublons détectés : {groups.length} nom(s) en double
+            <span className="font-normal text-muted-foreground">
+              · {autoCount} fusionnable(s) · {softCount} à confirmer · {hardCount} conflit(s) fort(s)
+            </span>
+          </p>
+          <div className="flex gap-2">
+            <Button variant="outline" size="sm" onClick={() => setOpen((o) => !o)}>{open ? "Masquer" : "Voir"}</Button>
+            <Button size="sm" onClick={cleanAuto} disabled={!canEdit || autoCount === 0} title={canEdit ? undefined : "Lecture seule"}>
+              Assainir ({autoCount})
+            </Button>
+          </div>
+        </div>
+        {report && <p className="mt-2 text-xs text-muted-foreground">{report}</p>}
+        {open && (
+          <Table className="mt-3">
+            <thead>
+              <tr>
+                <Th>Salarié</Th>
+                <Th>Conservé</Th>
+                <Th>Doublon(s)</Th>
+                <Th>Action</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {groups.map((g) => (
+                <tr key={g.key}>
+                  <Td className="font-medium">{g.label}</Td>
+                  <Td className="text-xs text-muted-foreground">
+                    {(() => { const k = g.members.find((m) => m.id === g.keeperId); return k ? `${k.matricule ?? "—"} · ${k.contract_type} · ${k.site ?? "—"}` : "—"; })()}
+                  </Td>
+                  <Td className="text-xs text-muted-foreground">
+                    {[...g.mergeableIds.map((id): { id: string; auto: boolean; field?: string } => ({ id, auto: true })), ...g.softConflicts.flatMap((c): { id: string; auto: boolean; field?: string }[] => c.ids.slice(1).map((id) => ({ id, auto: false, field: c.field })))].map(({ id, auto, field }) => {
+                      const m = g.members.find((x) => x.id === id);
+                      return <span key={id} className="block">{m ? `${m.first_name} ${m.last_name} · ${m.matricule ?? "—"} · ${m.contract_type} · ${m.site ?? "—"}` : id}{auto ? "" : ` (conflit ${field})`}</span>;
+                    })}
+                    {g.conflicts.length > 0 && (
+                      <span className="block text-destructive">Conflit fort ({g.conflicts.map((c) => c.field).join(", ")}) : homonymes possibles — jamais fusionnés seuls.</span>
+                    )}
+                  </Td>
+                  <Td>
+                    <div className="flex flex-col gap-1">
+                      {g.mergeableIds.length > 0 && (
+                        <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => {
+                          if (!confirm(`Fusionner ${g.mergeableIds.length} doublon(s) de « ${g.label} » ?`)) return;
+                          const r = actions.dedupeNow();
+                          setReport(`Assaini : ${r.merged} fusionné(s), ${r.repointed} référence(s) repointée(s).`);
+                        }}>Fusionner (auto)</Button>
+                      )}
+                      {g.softConflicts.map((c, i) => (
+                        <Button key={i} size="sm" disabled={!canEdit} onClick={() => forceMerge(g.keeperId, c.ids.slice(1), g.label, c.field)}>
+                          Fusionner quand même ({c.field})
+                        </Button>
+                      ))}
+                    </div>
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
+      </CardContent>
+    </Card>
   );
 }

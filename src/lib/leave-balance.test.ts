@@ -49,6 +49,41 @@ describe("leave-balance — solde de congés payés", () => {
     expect(b.balance).toBe(b.acquired);
   });
 
+  it("pris arrêté à fin de période : un congé futur ne charge pas un bulletin passé (cas Mariyam)", () => {
+    const e = emp({ id: "e1", hire_date: "2024-01-01" });
+    const leaves: Leave[] = [
+      leave({ employee_id: "e1", type: "conge_paye", start_date: "2026-01-05", end_date: "2026-01-10", days: 5 }),
+      leave({ employee_id: "e1", type: "conge_paye", start_date: "2026-06-01", end_date: "2026-06-05", days: 4 }),
+    ];
+    const jan = leaveBalance(e, leaves, new Date(2026, 0, 31));
+    const jun = leaveBalance(e, leaves, new Date(2026, 5, 30));
+    expect(jan.taken).toBe(5);
+    expect(jun.taken).toBe(9);
+    expect(jun.balance).toBeCloseTo(jun.acquired - 9, 6);
+  });
+
+  it("acquis par mois complet : +1,5 j à chaque mois anniversaire (art. 231)", () => {
+    const e = emp({ hire_date: "2024-01-15" });
+    const jan = acquiredLeaveDays(e, new Date(2026, 0, 31));
+    const feb = acquiredLeaveDays(e, new Date(2026, 1, 28));
+    expect(feb - jan).toBeCloseTo(1.5, 6);
+  });
+
+  it("cas Mariyam (AHMED BELKORA, embauche 12/12/2020) : juillet 2026 ≈ 102 j, jamais 23,5", () => {
+    // Bulletin image : 23,5 acquis / 0,0 pris au 31/07/2026. Droit : 12/12/2020 → 31/07/2026
+    // = 67 mois complets × 1,5 = 100,5 + 1,5 (1 tranche de 5 ans, art. 232) = 102 j.
+    const mariyam = emp({ id: "m", hire_date: "2020-12-12", birth_date: "1998-06-20" });
+    const jul2026 = new Date(2026, 6, 31);
+    const jun2026 = new Date(2026, 5, 30);
+    const bJul = leaveBalance(mariyam, [], jul2026);
+    const bJun = leaveBalance(mariyam, [], jun2026);
+    expect(bJul.acquired).toBeCloseTo(102, 6);
+    expect(bJul.taken).toBe(0);
+    expect(bJul.balance).toBeCloseTo(102, 6);
+    // Dynamique mensuelle : juin → juillet = +1,5 j exactement.
+    expect(bJul.acquired - bJun.acquired).toBeCloseTo(1.5, 6);
+  });
+
   it("mapOdooLeave : déduit acquis/pris/solde selon les champs présents (compat versions)", () => {
     // Tous présents.
     expect(mapOdooLeave({ id: 1, allocation_count: 26, allocation_used_count: 10, remaining_leaves: 16 }))

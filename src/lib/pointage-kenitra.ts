@@ -48,7 +48,16 @@ export interface PointageAnomaly {
 const NON_SALARIAL = new Set(["3attach", "transport zdegh", "fahim transport"]);
 
 export function isNonSalarial(name: string): boolean {
-  return NON_SALARIAL.has(name.trim().toLowerCase());
+  const t = name.trim().toLowerCase();
+  if (NON_SALARIAL.has(t)) return true;
+  // Charges déguisées en lignes de pointage (fiches Kénitra 18-31/10/2026 :
+  // « caisse de karim fitah », « caisse de bouchaib ouasmine ») et transports
+  // (« bouazza transport » — « fahim transport » déjà couvert ci-dessus).
+  // Un vrai ouvrier ne porte jamais ces libellés (montants journaliers de 50
+  // ou totaux à 4 chiffres, jamais des jours de quinzaine).
+  if (/^caisse\s+de\s+/i.test(t)) return true;
+  if (/\btransport$/i.test(t)) return true;
+  return false;
 }
 
 const norm = (s: string): string => s.trim().replace(/\s+/g, " ").toLowerCase();

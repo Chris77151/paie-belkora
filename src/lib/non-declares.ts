@@ -79,8 +79,7 @@ export function paymentsOfNonDeclares(
 }
 
 /** Totaux d'une liste de versements. */
-export function totalsOf(payments: NonDeclarePayment[]): {
-  count: number;
+export function totalsOf(payments: NonDeclarePayment[]): {  count: number;
   brut: number;
   avances: number;
   net: number;
@@ -95,6 +94,28 @@ export function totalsOf(payments: NonDeclarePayment[]): {
     net = r2(net + (p.net_verse ?? 0));
   }
   return { count: payments.length, brut, avances, net };
+}
+
+/**
+ * Jours travaillés MOIS ENTIER par salarié (Q1+Q2 additionnés), par entité/mois.
+ * Source : fiche d'émargement mois entier = TOUS les versements du mois
+ * (toutes périodes exactes, tous tags Q), groupés par `employee_id`.
+ * Correspondance stricte : même `firm_id` + même `employee_id` (jamais par nom).
+ * Retour : Map employee_id → jours mois entier (r2, 0 exclu). PURE.
+ * Sert à actualiser automatiquement les jours de la paie BROUILLON (déclarés
+ * régularisés dont l'historique espèces existe) pour faciliter les déclarations.
+ */
+export function joursMoisEntierByEmployee(
+  payments: Pick<NonDeclarePayment, "employee_id" | "jours">[],
+): Map<string, number> {
+  const r2 = (n: number): number => Math.round((n + Number.EPSILON) * 100) / 100;
+  const map = new Map<string, number>();
+  for (const p of payments) {
+    const j = typeof p.jours === "number" && isFinite(p.jours) ? p.jours : 0;
+    if (j <= 0) continue;
+    map.set(p.employee_id, r2((map.get(p.employee_id) ?? 0) + j));
+  }
+  return map;
 }
 
 /** Totaux par entité pour une période (toutes sociétés) — pilotage groupe. */

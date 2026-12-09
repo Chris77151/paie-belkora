@@ -1,18 +1,20 @@
 /**
- * Stockage BINAIRE local des pièces — IndexedDB.
+ * Stockage BINAIRE des pièces — IndexedDB + Supabase Storage (quand configuré).
  *
  * Pourquoi ni `localStorage` ni l'`AppState` : l'état applicatif est sérialisé en UN seul JSON
  * (localStorage ~5 Mo ; une ligne JSONB côté Supabase). Y loger des PDF encodés en base64 ferait
  * exploser le quota du navigateur et la synchronisation cloud à la première dizaine de documents.
  *
- * Le partage est donc scindé, volontairement :
+ * Le partage est donc scindé :
  *  - les MÉTADONNÉES (qui, quoi, quand, taille, empreinte) vivent dans l'`AppState` — elles
  *    suivent la synchronisation Supabase, tout poste sait donc qu'une pièce existe ;
- *  - le BINAIRE vit ici, sur le poste qui l'a déposé.
+ *  - le BINAIRE vit en IndexedDB (cache local, clé = id de la fiche) ET, quand Supabase est
+ *    configuré, dans le bucket Storage `pieces` (même clé = id). Le cloud rend le bouton
+ *    « Exporter le PDF » fonctionnel depuis n'importe quel poste ; sans cloud, l'export
+ *    reste possible uniquement sur le poste de dépôt (message explicite, jamais de fichier vide).
  *
- * Limite assumée, affichée à l'utilisateur : un fichier déposé sur un poste n'est pas
- * téléchargeable depuis un autre. Le jour où l'on branche Supabase Storage, seul CE module
- * change — les appelants gardent la même API.
+ * RÈGLE : ce module ne DOIT JAMAIS bloquer l'app. Toute erreur réseau / bucket absent est
+ * avalée et l'app retombe sur le cache local.
  */
 
 const DB_NAME = "gca-paie-blobs";
@@ -74,28 +76,78 @@ export async function isBlobStoreAvailable(): Promise<boolean> {
   }
 }
 
-/** Enregistre (ou remplace) un binaire sous `id`. */
-export async function putBinary(id: string, blob: Blob, filename: string): Promise<void> {
-  const rec: BlobRecord = { id, blob, mime: blob.type || "application/octet-stream", filename, at: new Date().toISOString() };
-  await tx("readwrite", (st) => st.put(rec) as IDBRequest<IDBValidKey>);
+const STORAGE_BUCKET = "pieces";
+
+/** Tente d'uploader vers Supabase Storage (silencieux si non configuré / bucket absent). */
+async function putRemote(id: string, blob: Blob, filename: string): Promise<void> {
+  try {
+    const { getClient } = await import("@/lib/supabase");
+    const client = getClient();
+    if (!client) return;
+    await client.storage.from(STORAGE_BUCKET).upload(id, blob, {
+      upsert: true,
+      contentType: blob.type || "application/octet-stream",
+      metadata: { filename },
+    });
+  } catch {
+    /* cloud optionnel : le cache local reste la source de vérité */
+  }
 }
 
-/** Relit un binaire. `null` si absent (déposé depuis un autre poste, ou purgé). */
-export async function getBinary(id: string): Promise<{ blob: Blob; filename: string } | null> {
+/** Tente de relire depuis Supabase Storage. `null` si indisponible. */
+async function getRemote(id: string): Promise<{ blob: Blob; filename: string } | null> {
   try {
-    const rec = await tx<BlobRecord | undefined>("readonly", (st) => st.get(id) as IDBRequest<BlobRecord | undefined>);
-    return rec ? { blob: rec.blob, filename: rec.filename } : null;
+    const { getClient } = await import("@/lib/supabase");
+    const client = getClient();
+    if (!client) return null;
+    const { data, error } = await client.storage.from(STORAGE_BUCKET).download(id);
+    if (error || !data) return null;
+    return { blob: data as Blob, filename: (data as File)?.name || "document" };
   } catch {
     return null;
   }
 }
 
-/** Supprime un binaire. Silencieux s'il n'existe pas. */
+/** Enregistre (ou remplace) un binaire sous `id` : cache local + cloud si configuré. */
+export async function putBinary(id: string, blob: Blob, filename: string): Promise<void> {
+  const rec: BlobRecord = { id, blob, mime: blob.type || "application/octet-stream", filename, at: new Date().toISOString() };
+  await tx("readwrite", (st) => st.put(rec) as IDBRequest<IDBValidKey>);
+  void putRemote(id, blob, filename);
+}
+
+/** Relit un binaire : cache local d'abord, puis cloud (mis en cache au passage). */
+export async function getBinary(id: string): Promise<{ blob: Blob; filename: string } | null> {
+  try {
+    const rec = await tx<BlobRecord | undefined>("readonly", (st) => st.get(id) as IDBRequest<BlobRecord | undefined>);
+    if (rec) return { blob: rec.blob, filename: rec.filename };
+  } catch {
+    /* continue vers le cloud */
+  }
+  const remote = await getRemote(id);
+  if (remote) {
+    try {
+      const rec: BlobRecord = { id, blob: remote.blob, mime: remote.blob.type || "application/octet-stream", filename: remote.filename, at: new Date().toISOString() };
+      await tx("readwrite", (st) => st.put(rec) as IDBRequest<IDBValidKey>);
+    } catch {
+      /* cache optionnel */
+    }
+    return remote;
+  }
+  return null;
+}
+
+/** Supprime un binaire (local + cloud). Silencieux s'il n'existe pas. */
 export async function deleteBinary(id: string): Promise<void> {
   try {
     await tx("readwrite", (st) => st.delete(id) as unknown as IDBRequest<undefined>);
   } catch {
     /* rien à supprimer / stockage indisponible */
+  }
+  try {
+    const { getClient } = await import("@/lib/supabase");
+    await getClient()?.storage.from(STORAGE_BUCKET).remove([id]);
+  } catch {
+    /* ignore */
   }
 }
 

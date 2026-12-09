@@ -24,6 +24,8 @@
  * Le moteur ne tranche jamais un conflit : il l'expose.
  */
 
+import { samePersonLoose } from "./pointage-kenitra";
+
 export interface FirmRef {
   id: string;
   name: string;
@@ -62,6 +64,7 @@ const STOPWORDS = new Set([
 /** Alias documentés des entités Belkora (sigles et prénoms signataires). */
 const ALIAS: Record<string, string> = {
   mbd: "miya",
+  mya: "miya", // coquille réelle de fiche (« payée par mya », pointage 18-31/10/2026)
   ahmed: "pepiniere",
   miya: "miya",
   chakir: "chakir",
@@ -201,6 +204,94 @@ export function detectTrueEntity(args: {
     return { firmId: null, confidence: "nulle", signaux };
   }
   return { firmId: null, confidence: "nulle", signaux };
+}
+
+/* ---------------- répartition ligne par ligne (import multi-entités) ---------------- */
+
+/** Motif d'affectation d'une ligne de pointage à son entité (traçable). */
+export type RowFirmReason =
+  | "note-fiche" // la fiche désigne l'entité pour CE salarié (« payée par Miya »)
+  | "salarie-existant" // le salarié existe déjà dans cette entité (elle fait foi)
+  | "repli-entite" // salarié inconnu : entité par défaut du dialogue (création)
+  | "ambiguite-homonyme"; // homonyme dans plusieurs entités : repli + signalement
+
+export interface RowFirmResolution {
+  firmId: string;
+  reason: RowFirmReason;
+  /** Entités candidates en cas d'homonymie (ids), vide sinon. */
+  candidats: string[];
+  /** Source citée (note tronquée ou nom canonique existant), pour traçabilité. */
+  source: string;
+}
+
+const rowTokens = (name: string): string[] =>
+  norm(name).split(/[^a-z]+/).filter((w) => w.length >= 2);
+
+/**
+ * Mention « payée par X » visant CE salarié dans les notes de la fiche
+ * (ex. « 1500 aziz chlima payée par mya par vireme », pointage 18-31/10/2026).
+ * Le nom (tous ses jetons) ET l'entité doivent s'y retrouver — sinon null.
+ * PUR, testé.
+ */
+function noteOverrideFor(
+  rowName: string,
+  notes: string[],
+  firms: FirmRef[],
+): { firmId: string; source: string } | null {
+  const toks = rowTokens(rowName);
+  if (!toks.length) return null;
+  for (const note of notes) {
+    const ln = norm(note);
+    if (!/payee?\s+par/.test(ln)) continue;
+    if (!toks.every((t) => ln.includes(t))) continue;
+    const m = /payee?\s+par\s+([a-z]+)/.exec(ln);
+    if (!m) continue;
+    const hits = firms.filter((f) => firmMatches(f, m[1]));
+    if (hits.length === 1) return { firmId: hits[0].id, source: note.trim().slice(0, 80) };
+  }
+  return null;
+}
+
+/**
+ * Affecte UNE ligne de pointage à son entité — la fiche 18-31/10/2026 mêle
+ * plusieurs entités (sections OUVRIERS D/N.D, par miya production/gotion + note
+ * « payée par Miya ») : un import mono-entité rattachait tout à la mauvaise.
+ * Priorité stricte, zéro invention :
+ *  1. note de la fiche visant ce salarié → l'entité citée (preuve forte) ;
+ *  2. salarié déjà connu (exact, repli tolérant aux espaces parasites PDF) →
+ *     SON entité d'appartenance, jamais déplacé ;
+ *  3. homonyme dans plusieurs entités → repli + `ambiguite-homonyme` signalée
+ *     (l'utilisateur tranche, jamais de devinette) ;
+ *  4. inconnu → entité par défaut du dialogue (création).
+ * PUR, testé.
+ */
+export function resolveRowFirm(args: {
+  rowName: string;
+  notes: string[];
+  employees: { id: string; firm_id: string; first_name: string; last_name: string }[];
+  firms: FirmRef[];
+  fallbackFirmId: string;
+}): RowFirmResolution {
+  const { rowName, notes, employees, firms, fallbackFirmId } = args;
+  const over = noteOverrideFor(rowName, notes, firms);
+  if (over) return { firmId: over.firmId, reason: "note-fiche", candidats: [], source: over.source };
+  const key = norm(rowName);
+  const exact = employees.filter((e) => norm(`${e.first_name} ${e.last_name}`) === key);
+  const pool = exact.length
+    ? exact
+    : employees.filter((e) => samePersonLoose(`${e.first_name} ${e.last_name}`, rowName));
+  const firmIds = [...new Set(pool.map((e) => e.firm_id))];
+  if (firmIds.length === 1) {
+    const hit = pool[0];
+    return {
+      firmId: firmIds[0], reason: "salarie-existant", candidats: [],
+      source: `${hit.first_name} ${hit.last_name}`.trim(),
+    };
+  }
+  if (firmIds.length > 1) {
+    return { firmId: fallbackFirmId, reason: "ambiguite-homonyme", candidats: firmIds, source: rowName };
+  }
+  return { firmId: fallbackFirmId, reason: "repli-entite", candidats: [], source: "" };
 }
 
 /* ---------------- garde-fou réalité inter-entités ---------------- */

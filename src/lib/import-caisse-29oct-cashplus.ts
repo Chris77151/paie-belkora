@@ -11,8 +11,8 @@
  *     compléter, à inclure dans les mouvements faits pour eux ».
  *
  * Intégration (zéro invention, conventions du dossier caisse d'octobre 2026) :
- *   - 2 versements détaillés, octobre 2026 Q2 (18–31/10), entité CHAKIR
- *     (rattachement validé ; Mostafa distribue le lot Gotion/Kénitra Q2 ;
+ *   - 2 versements détaillés, octobre 2026 Q2 (18–31/10), entité MIYA BELKORA DESIGN SARL
+ *     (alimentation Sidi Yahya, validée par l'utilisateur) :
  *     Bouchaib garde son rattachement existant, jamais déplacé) :
  *     Mostafa Baddi 2 800 brut (créé : CDD, embauche 18/10, SMIG prérempli) et
  *     Bouchaib Ouasmine 1 700 brut (versement DISTINCT de son Kenitra
@@ -25,11 +25,13 @@
  * Idempotent : rejoué sans doublon (ids déterministes `cm-cashplus-*` /
  * `ndp-cp2810-*`, tag `created_by` du lot).
  */
-import type { AppState, CashMovement, Employee } from "@/data/types";
+import type { AppState, CashMovement, Employee, PayrollAttachment } from "@/data/types";
 import { getParams } from "./params";
 import { buildPayment, type NonDeclarePayment } from "./non-declares";
 import { ndMatchKey } from "./employee-dedupe";
-import { ensureChakirFirm, resolveChakirFirmId } from "./import-fiche-chakir";
+
+/** Entité concernée : MIYA BELKORA DESIGN SARL (alimentation Sidi Yahya). */
+export const CASHPLUS_FIRM_ID = "firm_miya";
 
 export const CASHPLUS_REF = "CAISSE-2026-10-CASHPLUS-2810";
 export const CASHPLUS_TAG = `import-caisse-${CASHPLUS_REF}`;
@@ -67,15 +69,12 @@ export function ensureCaisseCashplus2810(s: AppState): CashplusImportSummary {
   s.cashMovements = s.cashMovements ?? [];
   const mouvements: CashMovement[] = s.cashMovements;
 
-  const existing = resolveChakirFirmId(s);
-  let firmId: string;
-  if (existing) {
-    firmId = existing;
-  } else {
-    const created = ensureChakirFirm(s);
-    firmId = created.id;
-    summary.firmCreated = created.created;
+  const existing = (s.firms ?? []).some((f) => f.id === CASHPLUS_FIRM_ID) ? CASHPLUS_FIRM_ID : null;
+  if (!existing) {
+    // Garde-fou : sans l'entité MIYA, aucun rattachement possible — on n'importe rien.
+    return summary;
   }
+  const firmId: string = existing;
   summary.firmId = firmId;
 
   const p = getParams(CASHPLUS_YEAR);
@@ -94,11 +93,11 @@ export function ensureCaisseCashplus2810(s: AppState): CashplusImportSummary {
     putMovement({ id, firm_id: firmId, year: CASHPLUS_YEAR, month: CASHPLUS_MONTH, date: "2026-10-28", sens, kind, montant, acteur, ...extra });
 
   M("cm-cashplus-2026-10-mostafa-2800", "out", "transfert_cashplus", 2800, "Khalifa → Mostafa",
-    { mode: "cashplus", site: "Kénitra / Gotion (Q2)", note: "Cash Plus du 28/10/2026 à 14:18 (code 22842498781681, agence Ain Aouda) : salaire Mostafa Baddi 2 800 DH, 2e quinzaine d'octobre (message Nihad 29/10/2026). Frais 47 DH à part (charge)." });
+    { mode: "cashplus", site: "Sidi Yahya / MIYA (Q2)", note: "Cash Plus du 28/10/2026 à 14:18 (code 22842498781681, agence Ain Aouda) : salaire Mostafa Baddi 2 800 DH, 2e quinzaine d'octobre (message Nihad 29/10/2026). Frais 47 DH à part (charge)." });
   M("cm-cashplus-2026-10-mostafa-frais47", "out", "frais_cashplus", 47, "Khalifa",
     { mode: "cashplus", note: "Frais du transfert (2 847 − 2 800) : charge, hors paie — jamais du salaire." });
   M("cm-cashplus-2026-10-youssef-1700", "out", "transfert_cashplus", 1700, "Nihad → Youssef",
-    { mode: "cashplus", site: "Sidi Yahya (relais Bouchaib)", note: "Cash Plus du 28/10/2026 à 18:26 (code 22932844273336, agence Tamesna) : paiement pointage de Sidi Yahya, à remettre à Bouchaib par Youssef — pour compléter (message Nihad 29/10/2026). Enregistré dans les mouvements faits pour eux." });
+    { mode: "cashplus", site: "Sidi Yahya / MIYA (relais Bouchaib)", note: "Cash Plus du 28/10/2026 à 18:26 (code 22932844273336, agence Tamesna) : paiement pointage de Sidi Yahya, à remettre à Bouchaib par Youssef — pour compléter (message Nihad 29/10/2026). Enregistré dans les mouvements faits pour eux." });
   M("cm-cashplus-2026-10-youssef-frais47", "out", "frais_cashplus", 47, "Nihad",
     { mode: "cashplus", note: "Frais du transfert (1 747 − 1 700) : charge, hors paie — jamais du salaire." });
 
@@ -195,6 +194,30 @@ export function ensureCaisseCashplus2810(s: AppState): CashplusImportSummary {
     emp: bouchaib,
     brut: 1700,
     note: "Cash Plus Nihad→Youssef du 28/10/2026 (code 22932844273336) — paiement pointage de Sidi Yahya remis à Bouchaib par Youssef, pour compléter (message Nihad 29/10/2026). Jours non transmis. Versement DISTINCT de son Kenitra 04-17/10 (1 475 DH).",
+  });
+
+  // 3. Preuves : 2 reçus Cash Plus rattachés à la Q2 MIYA (mise à disposition).
+  s.payrollAttachments = s.payrollAttachments ?? [];
+  const atts: PayrollAttachment[] = s.payrollAttachments;
+  const attIds = new Set(atts.map((a) => a.id));
+  const putAtt = (a: PayrollAttachment): void => {
+    if (attIds.has(a.id)) return;
+    atts.push(a);
+    attIds.add(a.id);
+  };
+  putAtt({
+    id: "pa-cp2810-q2-mostafa-2800", firm_id: firmId, year: CASHPLUS_YEAR, month: CASHPLUS_MONTH,
+    kind: "mise_a_disposition", label: "Q2 18–31/10/2026 — Cash Plus 22842498781681 Khalifa→Mostafa 2800 DH",
+    filename: "WhatsApp Image 2026-10-29 at 11.14.51.jpeg", mime: "image/jpeg", size: 0,
+    sha256: "voir-binaire-IndexedDB", montant: 2800,
+    uploaded_at: "2026-10-29T00:00:00.000Z", uploaded_by: CASHPLUS_TAG,
+  });
+  putAtt({
+    id: "pa-cp2810-q2-youssef-1700", firm_id: firmId, year: CASHPLUS_YEAR, month: CASHPLUS_MONTH,
+    kind: "mise_a_disposition", label: "Q2 18–31/10/2026 — Cash Plus 22932844273336 Nihad→Youssef 1700 DH (Sidi Yahya→Bouchaib)",
+    filename: "WhatsApp Image 2026-10-29 at 11.14.51 (2).jpeg", mime: "image/jpeg", size: 0,
+    sha256: "voir-binaire-IndexedDB", montant: 1700,
+    uploaded_at: "2026-10-29T00:00:00.000Z", uploaded_by: CASHPLUS_TAG,
   });
 
   return summary;

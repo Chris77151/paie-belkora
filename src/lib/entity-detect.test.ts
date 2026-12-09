@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  detectTrueEntity, findPaidElsewhere, firmKeywords,
+  detectTrueEntity, findPaidElsewhere, firmKeywords, resolveRowFirm,
   type FirmRef,
 } from "./entity-detect";
 
@@ -101,6 +101,54 @@ describe("entity-detect — la vraie entité, jamais devinée", () => {
 
   it("sans entités = nulle", () => {
     expect(detectTrueEntity({ fileName: "x.pdf", headerLines: ["MIYA"], firms: [] }).firmId).toBeNull();
+  });
+});
+
+describe("resolveRowFirm — répartition ligne par ligne (fiche 18-31/10/2026)", () => {
+  const EMPS = [
+    { id: "e1", firm_id: "firm_chakir", first_name: "RACHID", last_name: "CHALH" },
+    { id: "e2", firm_id: "firm_miya", first_name: "hassan", last_name: "neaija" },
+    { id: "e3", firm_id: "firm_chakir", first_name: "hassan", last_name: "neaija" },
+  ];
+  const base = {
+    firms: FIRMS, fallbackFirmId: "firm_chakir", notes: [] as string[],
+  };
+
+  it("salarié connu suit son entité (jamais déplacé)", () => {
+    expect(resolveRowFirm({ ...base, rowName: "RACHID CHALH", employees: EMPS }))
+      .toMatchObject({ firmId: "firm_chakir", reason: "salarie-existant" });
+    expect(resolveRowFirm({
+      ...base, rowName: "sou fi ane kadiri", fallbackFirmId: "firm_miya",
+      employees: [{ id: "e9", firm_id: "firm_miya", first_name: "soufiane", last_name: "kadiri" }],
+    })).toMatchObject({ firmId: "firm_miya", reason: "salarie-existant" });
+  });
+
+  it("note « payée par mya » (coquille) prime sur l'appartenance", () => {
+    expect(resolveRowFirm({
+      ...base, rowName: "Aziz chlima",
+      notes: ["1500 aziz chlima payée par mya par vireme"],
+      employees: [{ id: "e7", firm_id: "firm_chakir", first_name: "Aziz", last_name: "chlima" }],
+    })).toMatchObject({ firmId: "firm_miya", reason: "note-fiche" });
+  });
+
+  it("note visant un autre salarié ne détourne pas la ligne", () => {
+    expect(resolveRowFirm({
+      ...base, rowName: "RACHID CHALH",
+      notes: ["1500 aziz chlima payée par mya par vireme"],
+      employees: EMPS,
+    })).toMatchObject({ firmId: "firm_chakir", reason: "salarie-existant" });
+  });
+
+  it("homonyme multi-entités = repli + ambiguïté signalée (jamais deviné)", () => {
+    const r = resolveRowFirm({ ...base, rowName: "hassan neaija", employees: EMPS });
+    expect(r.reason).toBe("ambiguite-homonyme");
+    expect(r.firmId).toBe("firm_chakir");
+    expect(new Set(r.candidats)).toEqual(new Set(["firm_miya", "firm_chakir"]));
+  });
+
+  it("inconnu = entité par défaut (création)", () => {
+    expect(resolveRowFirm({ ...base, rowName: "Nouveau Ouvrier", employees: EMPS }))
+      .toMatchObject({ firmId: "firm_chakir", reason: "repli-entite" });
   });
 });
 

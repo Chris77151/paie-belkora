@@ -48,7 +48,7 @@ import { ensureCaisseCashplus2810 } from "@/lib/import-caisse-29oct-cashplus";
 import { backfillPeriodes } from "@/lib/non-declares";
 import { backfillWorkspaceEmails } from "@/lib/email-utils";
 import { purgeInvalidCnss } from "@/lib/cnss-utils";
-import { duplicateNameKey, mergeDuplicateEmployees } from "@/lib/employee-dedupe";
+import { duplicateNameKey, employeeScore, employeesStrongConflict, forceMergeEmployees as forceMergeGroupInState, mergeDuplicateEmployees } from "@/lib/employee-dedupe";
 import { isSupabaseConfigured, loadRemoteState, saveRemoteState } from "@/lib/supabase";
 
 const KEY = "gca-paie-rh-state-v1";
@@ -85,6 +85,7 @@ export function migrate(s: AppState): AppState {
   // Champs légaux ajoutés après coup : on ne comble QUE les valeurs absentes (jamais d'écrasement d'une saisie).
   const LEGAL_BACKFILL: (keyof Firm)[] = [
     "legal_form", "share_capital", "rc_city", "patente", "phone", "email", "brand_color",
+    "logo_path",
   ];
   for (const f of s.firms) {
     const seeded = byId.get(f.id);
@@ -478,6 +479,31 @@ export const actions = {
       s.nonDeclarePayments = (s.nonDeclarePayments ?? []).filter((p) => p.employee_id !== id);
     });
   },
+  /**
+   * Assainissement des doublons Odoo (double/triple) : fusionne les groupes SANS
+   * conflit (même société + même nom, aucune identité divergente), repointe les
+   * références. Les conflits (CIN/CNSS divergents) et conflits faibles (matricule
+   * seul, cas « Brahim Swafa ») restent pour arbitrage manuel. Idempotent.
+   */
+  dedupeNow() {
+    let report = { groups: 0, merged: 0, repointed: 0, conflicts: 0, detail: [] as { keeper: string; removed: string[] }[] };
+    set((s) => {
+      report = mergeDuplicateEmployees(s);
+    });
+    return report;
+  },
+  /**
+   * Fusion manuelle arbitrée d'un groupe (conflit faible : matricule/site/poste
+   * différents sans CIN/CNSS — « même personne » confirmé). Refuse les conflits
+   * forts (CIN/CNSS divergents).
+   */
+  forceMergeGroup(keeperId: string, dupIds: string[]) {
+    let out: { merged: number; repointed: number; blocked: string | undefined } = { merged: 0, repointed: 0, blocked: undefined };
+    set((s) => {
+      out = forceMergeGroupInState(s, keeperId, dupIds);
+    });
+    return out;
+  },
   upsertNonDeclarePayment(p: import("@/lib/non-declares").NonDeclarePayment) {
     set((s) => {
       s.nonDeclarePayments = s.nonDeclarePayments ?? [];
@@ -607,14 +633,28 @@ export const actions = {
               (emp.cin && e.cin === emp.cin)),
         );
         if (i < 0) {
-          // Dernier filet : un seul homonyme exact dans la société → c'est lui
-          // (fiche manuelle antérieure sans clés, import Odoo avec clés).
+          // Filet anti-doublon (cas « Brahim Swafa ») : l'import Odoo recrée le
+          // salarié sous un nouveau matricule / nouvel id sans CIN/CNSS. Sans ce
+          // filet, chaque réexport créait une fiche de plus (double, triple…).
+          // Règle : même société + même nom normalisé + AUCUN conflit FORT
+          // (CIN/CNSS divergents = homonymes, jamais fusionnés) → on rattache au
+          // meilleur candidat (score de complétude) au lieu de créer. Un conflit
+          // fort, ou plusieurs candidats tous en conflit fort, = création (jamais
+          // de fusion aveugle d'homonymes).
           const key = duplicateNameKey(emp.first_name, emp.last_name);
           if (key) {
             const same = s.employees.filter(
               (e) => e.firm_id === emp.firm_id && duplicateNameKey(e.first_name, e.last_name) === key,
             );
-            if (same.length === 1) i = s.employees.indexOf(same[0]);
+            const safe = same.filter((e) => !employeesStrongConflict(e, emp));
+            if (safe.length === 1) {
+              i = s.employees.indexOf(safe[0]);
+            } else if (safe.length > 1) {
+              // Plusieurs fiches sans conflit fort (double/triple existant) : on
+              // rattache à la plus correcte au lieu d'empirer (créer la N+1).
+              const best = [...safe].sort((a, b) => employeeScore(b) - employeeScore(a))[0];
+              i = s.employees.indexOf(best);
+            }
           }
         }
         if (i >= 0) {
@@ -893,6 +933,18 @@ export const actions = {
   removeRiskSnapshot(id: string) {
     set((s) => {
       s.riskSnapshots = (s.riskSnapshots ?? []).filter((x) => x.id !== id);
+    });
+  },
+  /**
+   * Rattache la copie embarquée (dataUrl) à une ANCIENNE pièce déposée avant le correctif
+   * multi-postes. Rend l'extraction TELLE QUELLE possible depuis n'importe quel poste.
+   * No-op si la pièce a déjà une copie ou si la valeur est vide.
+   */
+  setAttachmentDataUrl(id: string, dataUrl: string) {
+    if (!dataUrl) return;
+    set((s) => {
+      const a = (s.attachments ?? []).find((x) => x.id === id);
+      if (a && !a.dataUrl) a.dataUrl = dataUrl;
     });
   },
   /** Retire la métadonnée d'une pièce. Le binaire est supprimé par l'appelant (IndexedDB). */

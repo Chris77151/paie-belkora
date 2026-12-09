@@ -664,7 +664,8 @@ function ContractPanel({ firm, employees }: { firm: Firm; employees: Employee[] 
 
   const customProject = projectKey === "custom";
   const isOuvrier = model === "travail-determine";
-  const usesBasket = model === "travail-determine" || model === "cdd-cdi";
+  const isCdi = model === "cdi";
+  const usesBasket = model === "travail-determine" || model === "cdd-cdi" || model === "cdi";
 
   const view: RhContractView = {
     firm,
@@ -685,8 +686,9 @@ function ContractPanel({ firm, employees }: { firm: Firm; employees: Employee[] 
     startDate: startDate || undefined,
     endDate: endDate || undefined,
     dailyWage: dailyWage || undefined,
-    priorEmployee: isOuvrier ? priorEmployee : undefined,
-    housing: isOuvrier ? housing : undefined,
+    monthlyWage: isCdi ? dailyWage || undefined : undefined,
+    priorEmployee: isOuvrier || isCdi ? priorEmployee : undefined,
+    housing: isOuvrier || isCdi ? housing : undefined,
     dailyBasket: usesBasket ? dailyBasket : undefined,
     issueDate,
     issueCity: issueCity || undefined,
@@ -771,9 +773,9 @@ function ContractPanel({ firm, employees }: { firm: Firm; employees: Employee[] 
           {usesBasket && (
             <div className="space-y-3 rounded-md border bg-muted/20 p-3">
               <p className="text-xs font-medium text-muted-foreground">
-                {isOuvrier ? "Variantes du contrat ouvrier" : "Options du contrat"}
+                {isOuvrier ? "Variantes du contrat ouvrier" : isCdi ? "Variantes CDI" : "Options du contrat"}
               </p>
-              {isOuvrier && (
+              {(isOuvrier || isCdi) && (
                 <>
                   <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" checked={priorEmployee} onChange={(e) => setPriorEmployee(e.target.checked)} />
@@ -837,7 +839,7 @@ function ContractPanel({ firm, employees }: { firm: Firm; employees: Employee[] 
             <Field label="Date de début">
               <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
             </Field>
-            {model === "cdd-chef" && (
+            {(model === "cdd-chef" || model === "cdd-cdi") && (
               <Field label="Date de fin">
                 <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
               </Field>
@@ -845,8 +847,8 @@ function ContractPanel({ firm, employees }: { firm: Firm; employees: Employee[] 
           </div>
 
           <Field
-            label="Salaire journalier brut (DH)"
-            hint={model === "travail-determine" ? "Vide → SMIG (17,92 DH/h) par défaut" : "Ex. 250,00"}
+            label={isCdi ? "Salaire mensuel brut (DH)" : "Salaire journalier brut (DH)"}
+            hint={model === "travail-determine" ? "Vide → SMIG (17,92 DH/h) par défaut" : isCdi ? "Vide → SMIG 3 422,72 pour 191 h" : "Ex. 250,00"}
           >
             <Input value={dailyWage} onChange={(e) => setDailyWage(e.target.value)} placeholder="Ex. 250,00" />
           </Field>

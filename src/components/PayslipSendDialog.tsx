@@ -51,7 +51,7 @@ export default function PayslipSendDialog({
   month: number;
   period: PayrollPeriod;
   rows: SendRow[];
-  viewOf: (emp: Employee, result: PayrollResult, input: Payslip["input"]) => PayslipView;
+  viewOf: (emp: Employee, result: PayrollResult, input: Payslip["input"], slip?: Payslip) => PayslipView;
   onClose: () => void;
 }) {
   const t = useT();
@@ -94,7 +94,7 @@ export default function PayslipSendDialog({
     setBusyId(row.emp.id);
     try {
       // 1) PDF EXACT remis (même moteur que l'export).
-      const view = viewOf(row.emp, row.result, row.slip.input);
+      const view = viewOf(row.emp, row.result, row.slip.input, row.slip);
       const doc = await buildPayslipDoc(view);
       const filename = distributionFilename(row.emp.last_name, year, month);
       const blob: Blob = doc.output("blob");

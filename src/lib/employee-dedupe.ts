@@ -72,16 +72,34 @@ export function employeeScore(e: Employee): number {
   return s;
 }
 
-/** Deux fiches se contredisent-elles sur une identité renseignée des deux côtés ? */
+/**
+ * Deux fiches se contredisent-elles sur une identité renseignée des deux côtés ?
+ * `_odoo_id` N'EST PAS une identité : Odoo recrée le salarié sous un nouvel id
+ * (ex. Brahim Swafa réexporté) — un `_odoo_id` différent ne bloque donc jamais
+ * une fusion, le plus récent est conservé. Seuls les champs d'état civil
+ * (dont matricule/CIN/CNSS) bloquent.
+ */
 export function employeesConflict(a: Employee, b: Employee): string | null {
   for (const f of IDENTITY_FIELDS) {
     const va = norm(a[f] as string | undefined);
     const vb = norm(b[f] as string | undefined);
     if (va && vb && va !== vb) return f;
   }
-  const oa = (a as Employee & { _odoo_id?: number })._odoo_id;
-  const ob = (b as Employee & { _odoo_id?: number })._odoo_id;
-  if (oa != null && ob != null && oa !== ob) return "_odoo_id";
+  return null;
+}
+
+/**
+ * Conflit FORT : désaccord sur une pièce d'état civil (CIN ou CNSS) renseignée
+ * des deux côtés. Un simple désaccord de matricule (séries ND-PEP-03 vs PB-104
+ * entre deux imports Odoo) n'est PAS un conflit fort quand aucune CIN/CNSS ne
+ * permet de prouver deux homonymes — c'est le cas « Brahim Swafa ».
+ */
+export function employeesStrongConflict(a: Employee, b: Employee): string | null {
+  for (const f of ["cin", "cnss_number"] as const) {
+    const va = norm(a[f] as string | undefined);
+    const vb = norm(b[f] as string | undefined);
+    if (va && vb && va !== vb) return f;
+  }
   return null;
 }
 
@@ -93,8 +111,14 @@ export interface DuplicateGroup {
   keeperId: string;
   /** Doublons fusionnables sans conflit. */
   mergeableIds: string[];
-  /** Paires en conflit (homonymes possibles) : arbitrage manuel requis. */
+  /** Paires en conflit FORT (CIN/CNSS divergents = homonymes possibles) : jamais fusionnés seuls. */
   conflicts: { ids: string[]; field: string }[];
+  /**
+   * Conflits FAIBLES (ex. matricule ND-PEP-03 vs PB-104, site/poste différents, sans
+   * CIN/CNSS discriminants — cas « Brahim Swafa ») : fusionnables UNIQUEMENT sur
+   * confirmation manuelle explicite (« même personne »), jamais automatiquement.
+   */
+  softConflicts: { ids: string[]; field: string }[];
   members: Employee[];
 }
 
@@ -133,15 +157,19 @@ export function findDuplicateGroups(employees: Employee[]): DuplicateGroup[] {
     const keeper = pickKeeper(members);
     const mergeableIds: string[] = [];
     const conflicts: { ids: string[]; field: string }[] = [];
+    const softConflicts: { ids: string[]; field: string }[] = [];
     for (const m of members) {
       if (m.id === keeper.id) continue;
       const field = employeesConflict(keeper, m);
-      if (field) conflicts.push({ ids: [keeper.id, m.id], field });
-      else mergeableIds.push(m.id);
+      if (!field) { mergeableIds.push(m.id); continue; }
+      // Conflit fort (CIN/CNSS) → homonymes possibles, arbitrage hors fusion.
+      // Le reste (matricule, téléphone, e-mail) → arbitrage manuel autorisé.
+      if (employeesStrongConflict(keeper, m)) conflicts.push({ ids: [keeper.id, m.id], field });
+      else softConflicts.push({ ids: [keeper.id, m.id], field });
     }
     groups.push({
       firm_id, key: k, label: `${keeper.first_name} ${keeper.last_name}`.trim(),
-      keeperId: keeper.id, mergeableIds, conflicts, members,
+      keeperId: keeper.id, mergeableIds, conflicts, softConflicts, members,
     });
   }
   return groups.sort((a, b) => a.label.localeCompare(b.label, "fr"));
@@ -228,9 +256,14 @@ export function mergeDuplicateEmployees(s: AppState): DedupeReport {
       for (const f of COMPLETENESS_FIELDS) {
         if (!filled(kRec[f]) && filled(dRec[f])) kRec[f] = dRec[f];
       }
-      if ((keeper as Employee & { _odoo_id?: number })._odoo_id == null &&
-        (dup as Employee & { _odoo_id?: number })._odoo_id != null) {
-        (keeper as Employee & { _odoo_id?: number })._odoo_id = (dup as Employee & { _odoo_id?: number })._odoo_id;
+      // Lien Odoo : conserve le plus récent (un salarié recréé côté Odoo change d'id ;
+      // l'ancien lien expliquerait à lui seul le doublon au prochain import).
+      {
+        const kOid = (keeper as Employee & { _odoo_id?: number })._odoo_id;
+        const dOid = (dup as Employee & { _odoo_id?: number })._odoo_id;
+        if (dOid != null && (kOid == null || dOid > kOid)) {
+          (keeper as Employee & { _odoo_id?: number })._odoo_id = dOid;
+        }
       }
       report.repointed += repoint(s.payslips, id, keeper.id);
       report.repointed += repoint(s.leaves, id, keeper.id);
@@ -252,4 +285,56 @@ export function mergeDuplicateEmployees(s: AppState): DedupeReport {
     s.employees = (s.employees ?? []).filter((e) => !removed.has(e.id));
   }
   return report;
+}
+
+/**
+ * Fusion MANUELLE arbitrée (bouton « Fusionner » du volet Salariés) : fusionne
+ * `dupIds` dans `keeperId` après confirmation explicite que c'est la même
+ * personne — y compris en cas de conflit FAIBLE (matricule, site, poste : cas
+ * « Brahim Swafa » ND-PEP-03/CDD vs PB-104/CDI). REFUSE en cas de conflit FORT
+ * (CIN/CNSS divergents = homonymes possibles) : retourne le champ bloquant.
+ * Complète les vides du conservé, prend le lien Odoo le plus récent, repointe
+ * toutes les références puis supprime les doublons. Idempotent.
+ */
+export function forceMergeEmployees(
+  s: AppState, keeperId: string, dupIds: string[]
+): { merged: number; repointed: number; blocked: string | undefined } {
+  const byId = new Map((s.employees ?? []).map((e) => [e.id, e]));
+  const keeper = byId.get(keeperId);
+  if (!keeper) return { merged: 0, repointed: 0, blocked: "keeper_introuvable" };
+  let merged = 0;
+  let repointed = 0;
+  const removed: string[] = [];
+  for (const id of dupIds) {
+    if (id === keeperId) continue;
+    const dup = byId.get(id);
+    if (!dup) continue;
+    const strong = employeesStrongConflict(keeper, dup);
+    if (strong) return { merged, repointed, blocked: strong };
+    const kRec = keeper as unknown as Record<string, unknown>;
+    const dRec = dup as unknown as Record<string, unknown>;
+    for (const f of COMPLETENESS_FIELDS) {
+      if (!filled(kRec[f]) && filled(dRec[f])) kRec[f] = dRec[f];
+    }
+    const kOid = (keeper as Employee & { _odoo_id?: number })._odoo_id;
+    const dOid = (dup as Employee & { _odoo_id?: number })._odoo_id;
+    if (dOid != null && (kOid == null || dOid > kOid)) {
+      (keeper as Employee & { _odoo_id?: number })._odoo_id = dOid;
+    }
+    repointed += repoint(s.payslips, id, keeper.id);
+    repointed += repoint(s.leaves, id, keeper.id);
+    repointed += repoint(s.salaryAdvances, id, keeper.id);
+    repointed += repoint(s.workAccidents, id, keeper.id);
+    repointed += repoint(s.attachments, id, keeper.id);
+    repointed += repoint(s.documentRequests, id, keeper.id);
+    repointed += repoint(s.nonDeclarePayments, id, keeper.id);
+    repointed += repoint(s.payslipDistributions, id, keeper.id);
+    removed.push(id);
+    merged += 1;
+  }
+  if (removed.length) {
+    const drop = new Set(removed);
+    s.employees = (s.employees ?? []).filter((e) => !drop.has(e.id));
+  }
+  return { merged, repointed, blocked: undefined as string | undefined };
 }

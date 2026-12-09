@@ -205,13 +205,15 @@ export function PageHeader({
   return (
     // `min-w-0` sur le bloc titre : sans lui un sous-titre long refuse de se replier et pousse
     // les actions hors de l'écran. `flex-wrap` sur les actions : trois boutons ne tiennent pas
-    // sur une ligne de 375 px.
+    // sur une ligne de 375 px. `basis-[240px]` : sans base minimale, un `flex-1` (basis 0) laisse
+    // le titre s'écraser à ~80 px face à 6 boutons `whitespace-nowrap` — le titre et le sous-titre
+    // tombent alors en colonne mot-par-mot (cas « Salariés non déclarés »).
     <div className="mb-6 flex flex-wrap items-end justify-between gap-3 sm:gap-4">
-      <div className="min-w-0 flex-1">
-        <h1 className="text-xl text-foreground sm:text-2xl">{title}</h1>
-        {subtitle && <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>}
+      <div className="min-w-0 flex-1 basis-[240px]">
+        <h1 className="text-balance text-xl text-foreground sm:text-2xl">{title}</h1>
+        {subtitle && <p className="mt-1 max-w-prose text-sm text-muted-foreground">{subtitle}</p>}
       </div>
-      {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
+      {children && <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{children}</div>}
     </div>
   );
 }

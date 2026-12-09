@@ -91,13 +91,46 @@ export function paymentCat(pay: NonDeclarePayment): string {
 export function buildEmargementLines(
   employees: Employee[],
   payments: NonDeclarePayment[],
+  opts?: { consolidate?: boolean },
 ): EmargementLine[] {
+  const r2 = (n: number): number => Math.round((n + Number.EPSILON) * 100) / 100;
   const paidIds = new Set(payments.map((p) => p.employee_id));
   const byId = new Map(employees.map((e) => [e.id, e]));
-  const paid = payments
-    .map((pay) => ({ pay, emp: byId.get(pay.employee_id) }))
-    .filter((r): r is { pay: NonDeclarePayment; emp: Employee } => !!r.emp)
-    .sort((a, b) => (a.emp.matricule ?? a.emp.id).localeCompare(b.emp.matricule ?? b.emp.id, "fr"));
+  // Mois entier : une seule ligne par salarié (Q1+Q2 additionnés).
+  // Sinon un versement = une ligne (traçabilité par quinzaine conservée).
+  let paid: { pay: NonDeclarePayment; emp: Employee }[];
+  if (opts?.consolidate) {
+    const grouped = new Map<string, NonDeclarePayment[]>();
+    for (const p of payments) {
+      const arr = grouped.get(p.employee_id) ?? [];
+      arr.push(p);
+      grouped.set(p.employee_id, arr);
+    }
+    paid = [...grouped.entries()]
+      .map(([eid, arr]) => {
+        const emp = byId.get(eid);
+        if (!emp) return null;
+        const base = [...arr].sort((a, b) => (a.periode ?? "").localeCompare(b.periode ?? ""));
+        const first = base[0];
+        const merged: NonDeclarePayment = {
+          ...first,
+          jours: r2(arr.reduce((t, p) => t + (p.jours ?? 0), 0)),
+          brut_verse: r2(arr.reduce((t, p) => t + (p.brut_verse ?? 0), 0)),
+          avance_deduite: r2(arr.reduce((t, p) => t + (p.avance_deduite ?? 0), 0)),
+          net_verse: r2(arr.reduce((t, p) => t + (p.net_verse ?? 0), 0)),
+          periode: [...new Set(arr.map((p) => (p.periode ?? "").trim()).filter(Boolean))].join(" / ") || first.periode,
+          note: arr.map((p) => p.note ?? "").filter(Boolean).join(" | ") || first.note,
+        };
+        return { pay: merged, emp };
+      })
+      .filter((r): r is { pay: NonDeclarePayment; emp: Employee } => !!r)
+      .sort((a, b) => (a.emp.matricule ?? a.emp.id).localeCompare(b.emp.matricule ?? b.emp.id, "fr"));
+  } else {
+    paid = payments
+      .map((pay) => ({ pay, emp: byId.get(pay.employee_id) }))
+      .filter((r): r is { pay: NonDeclarePayment; emp: Employee } => !!r.emp)
+      .sort((a, b) => (a.emp.matricule ?? a.emp.id).localeCompare(b.emp.matricule ?? b.emp.id, "fr"));
+  }
   const neant = employees
     .filter((e) => !paidIds.has(e.id))
     .sort((a, b) => (a.matricule ?? a.id).localeCompare(b.matricule ?? b.id, "fr"));
@@ -138,9 +171,9 @@ export function fmtJours(j: number): string {
  * pointillé ; `bottomBoxH` = hauteur des 4 blocs de signature du bas de fiche.
  */
 export const SIGN_FRAMES = {
-  rowMinHeight: 15,
+  rowMinHeight: 22,
   cellInset: 2,
-  bottomBoxH: 24,
+  bottomBoxH: 32,
 };
 
 /** Totaux purs de la fiche : total NET, salariés émargés (payés), sous-total par section. */
@@ -364,11 +397,15 @@ export async function buildEmargementPdf(d: EmargementData): Promise<jsPDF> {
     for (const l of d.lines.filter((x) => x.section === sec)) {
       const name = `${l.emp.first_name} ${l.emp.last_name}`;
       if (l.pay) {
+        // Jours en attente du pointage (lots caisse Wafacash/CashPlus : 0 + note,
+        // jamais devinés) : montants repris tels quels, jours marqués d'un astérisque
+        // renvoyant à la réserve sous le tableau — jamais un 0,0 silencieux.
+        const joursAttente = l.jours === 0 && l.net > 0;
         body.push([
           String(l.n),
           { content: asciiSpaces(name), styles: { fontStyle: "bold" } },
           asciiSpaces(l.emp.cin ?? ""), l.cat,
-          fmtJours(l.jours), money(l.montantDu), l.avance ? money(l.avance) : dash,
+          joursAttente ? `${fmtJours(l.jours)} *` : fmtJours(l.jours), money(l.montantDu), l.avance ? money(l.avance) : dash,
           { content: money(l.net), styles: { fontStyle: "bold" } }, "", "",
         ]);
       } else {
@@ -404,17 +441,19 @@ export async function buildEmargementPdf(d: EmargementData): Promise<jsPDF> {
     headStyles: { fontStyle: "bold", fontSize: 8.5, halign: "center", valign: "middle", fillColor: [...HEADER_BG], textColor: 255 },
     columnStyles: {
       0: { halign: "center", cellWidth: 8 },
-      1: { cellWidth: 44 },
+      1: { cellWidth: 38 },
       2: { halign: "center", cellWidth: 14 },
       3: { halign: "center", cellWidth: 9 },
       4: { halign: "right", cellWidth: 12 },
-      5: { halign: "right", cellWidth: 20 },
-      6: { halign: "right", cellWidth: 18 },
+      5: { halign: "right", cellWidth: 18 },
+      6: { halign: "right", cellWidth: 17 },
       7: { halign: "right", cellWidth: 22 },
       // Cases Signature / Empreinte élargies : hauteur minimale garantie pour
       // signer ou apposer l'empreinte (voir SIGN_FRAMES, verrouillé par test).
-      8: { cellWidth: 21, minCellHeight: SIGN_FRAMES.rowMinHeight },
-      9: { cellWidth: 22, minCellHeight: SIGN_FRAMES.rowMinHeight },
+      // Empreinte (pouce droit) plus large que Signature : le pouce déborde
+      // d'une case trop étroite, la fiche devient inexploitable sur chantier.
+      8: { cellWidth: 24, minCellHeight: SIGN_FRAMES.rowMinHeight },
+      9: { cellWidth: 28, minCellHeight: SIGN_FRAMES.rowMinHeight },
     },
     // Réserve basse = zone du pied (filet à 282) : aucune ligne ne descend sous 273.
     margin: tableMargin(M, headerH),
@@ -464,6 +503,15 @@ export async function buildEmargementPdf(d: EmargementData): Promise<jsPDF> {
   };
   need(24);
   yy = para(arrete, yy, 10) + 1;
+  // Réserve honnête quand des jours sont en attente du pointage (Q2 CHAKIR :
+  // lots caisse sans jours transmis) — montants versés repris tels quels.
+  const joursEnAttente = d.lines.filter((l) => l.pay && l.jours === 0 && l.net > 0).length;
+  if (joursEnAttente > 0) {
+    yy = para(
+      `* Jours en attente de la fiche de pointage (${joursEnAttente} ligne(s) a 0,0) : montants repris tels que verses, jours a completer des reception du pointage du ${d.quinzaine} puis reedition de la fiche.`,
+      yy, 8.5, true,
+    ) + 1;
+  }
   yy = para(`Fait à ${d.lieu || "…"}, le ${dateFr(d.datePaiement)}.`, yy, 10) + 2;
 
   // Quatre blocs de signature ENCADRÉS (pointillés), comme le modèle mais en cases

@@ -209,6 +209,7 @@ export default function NonDeclares() {
     if (!canEdit || !empId) return;
     const emp = ndEmps.find((e) => e.id === empId);
     if (!emp || !isNonDeclare(emp)) return; // garde-fou : jamais un déclaré ici
+    if ((brut > 0 || avance > 0) && brut - avance < 0) return; // garde-fou : jamais de net négatif
     actions.upsertNonDeclarePayment(
       buildPayment({
         id: uid("ndp"), firm_id: firm.id, employee_id: empId, year, month,
@@ -244,7 +245,7 @@ export default function NonDeclares() {
 
   function onEmargement() {
     const emps = employeesOfFirm(s, firm.id);
-    const lines = buildEmargementLines(emps, paysFiltres);
+    const lines = buildEmargementLines(emps, paysFiltres, { consolidate: qFilter === "all" });
     void downloadEmargementPdf({
       firm, numero: ficheNo.trim() || defaultEmargementNumero(firm, year, month),
       quinzaine: resolveFicheQuinzaineAvecAttestation(quinzaine, "", exactPeriode, quinzaineTouched),
@@ -254,7 +255,7 @@ export default function NonDeclares() {
   }
 
   return (
-    <div>
+    <div className="min-w-0">
       <PageHeader
         title="Salariés non déclarés"
         subtitle={`${firm.name} — suivi interne · période affichée : ${periodTitle} · sans CNSS = ici, avec CNSS = paie normale`}
@@ -330,7 +331,7 @@ export default function NonDeclares() {
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Nom, matricule, CIN…" className="w-full sm:w-64" />
         </Field>
         <Field label="Période (fiches du mois)" hint="Mois entier + Q1/Q2 réelles du mois ; périodes exactes hors référentiel le cas échéant.">
-          <Select value={qActive} onChange={(e) => setQFilter(e.target.value)} className="w-full sm:w-80">
+          <Select value={qActive} onChange={(e) => setQFilter(e.target.value)} className="w-full max-w-full sm:w-80">
             {qOptions.map((o) => (
               <option key={o.key} value={o.key}>
                 {o.label}
@@ -471,8 +472,15 @@ export default function NonDeclares() {
               vérifiez les Jours — une case journalière (ex. 1,2) prise pour le total fausse tout le rapport.
             </p>
           )}
+          {(brut > 0 || avance > 0) && brut - avance < 0 && (
+            <p className="mt-2 text-xs text-warning">
+              Net négatif ({mad(brut - avance)}) : avance supérieure au brut — saisie BLOQUÉE
+              (cas Aziz 18-31/10 : un net −1 320 ne doit jamais partir sur la fiche).
+              Vérifiez les montants sur la fiche source avant d'ajouter.
+            </p>
+          )}
           <div className="mt-3 flex items-center gap-3">
-            <Button onClick={onAdd} disabled={!canEdit || !empId}>Ajouter le versement (net auto : {mad(Math.max(0, brut - avance))})</Button>
+            <Button onClick={onAdd} disabled={!canEdit || !empId || ((brut > 0 || avance > 0) && brut - avance < 0)}>Ajouter le versement (net auto : {mad(Math.max(0, brut - avance))})</Button>
             {!canEdit && <span className="text-xs text-muted-foreground">Lecture seule : saisie désactivée.</span>}
           </div>
         </CardContent>
@@ -487,7 +495,7 @@ export default function NonDeclares() {
               <tr key={pay.id}>
                 <Td>{emp.first_name} {emp.last_name} <span className="text-xs text-muted-foreground">· {emp.matricule ?? ""}</span></Td>
                 <Td className="whitespace-nowrap text-xs text-muted-foreground">{paymentPeriodLabel(pay)}</Td>
-                <Td className="num">{pay.jours}</Td>
+                <Td className="num" title={(pay.jours ?? 0) === 0 && (pay.brut_verse ?? 0) > 0 ? "Jours en attente de la fiche de pointage (lot caisse sans jours transmis) : importez le pointage de la quinzaine pour compléter, sans ressaisir." : undefined}>{pay.jours}{(pay.jours ?? 0) === 0 && (pay.brut_verse ?? 0) > 0 ? " *" : ""}</Td>
                 <Td className="num">{mad(pay.brut_verse)}</Td>
                 <Td className="num">{mad(pay.avance_deduite ?? 0)}</Td>
                 <Td className="num font-semibold">{mad(pay.net_verse)}</Td>

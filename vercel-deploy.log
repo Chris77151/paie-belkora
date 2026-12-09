@@ -1,0 +1,119 @@
+> [debug] [2026-09-18T20:25:19.086Z] Found config in file "C:\Users\Hp\Downloads\GCA-Paie-RH (2) (1) (1)\GCA-Paie-RH (4) (1) (1)\GCA-Paie-RH (3) (1)\GCA-Paie-RH (2) (1)\GCA-Paie-RH\GCA-Paie-RH\vercel.json"
+Vercel CLI 59.23.1 (Node.js 24.18.0)
+> [debug] [2026-09-18T20:25:19.117Z] Agent/TTY/nonInteractive: isAgent=true agentName=github_copilot_vscode_agent stdin.isTTY=true --non-interactive=false explicitFalse=false => nonInteractive=false
+> [debug] [2026-09-18T20:25:19.118Z] user supplied a possible target for deployment or an extension
+> [debug] [2026-09-18T20:25:19.289Z] failed to find extension command with name "vercel---prod"
+> [debug] [2026-09-18T20:25:19.734Z] Setting target to production
+> [debug] [2026-09-18T20:25:19.763Z] Found ".vercel\repo.json" - detected "C:\Users\Hp\Downloads\GCA-Paie-RH (2) (1) (1)\GCA-Paie-RH (4) (1) (1)\GCA-Paie-RH (3) (1)\GCA-Paie-RH (2) (1)\GCA-Paie-RH\GCA-Paie-RH" as repo root
+> [debug] [2026-09-18T20:25:19.836Z] Spinner invoked (Deploying paie-pepinierebelkora) with a 0ms delay
+> [debug] [2026-09-18T20:25:19.839Z] Valid access token, skipping token refresh.
+[client-debug] 2026-09-18T20:25:19.840Z Creating deployment...
+[client-debug] 2026-09-18T20:25:19.841Z Provided 'path' is a directory.
+> [debug] [2026-09-18T20:25:19.898Z] #1 → GET https://api.vercel.com/v9/projects/prj_x7XGrbvwiRChtVsX391NANOjaFgP?teamId=team_IRSZaCUaVXaJvvpqK5qOGXng
+[client-debug] 2026-09-18T20:25:19.906Z Found 26 rules in .vercelignore
+[client-debug] 2026-09-18T20:25:19.906Z Building file tree...
+[client-debug] 2026-09-18T20:25:19.932Z Found 165 files in the specified directory
+[client-debug] 2026-09-18T20:25:19.971Z Yielding a 'hashes-calculated' event with 161 hashes
+[client-debug] 2026-09-18T20:25:19.972Z Using provided API URL: https://api.vercel.com
+[client-debug] 2026-09-18T20:25:19.972Z Using provided user agent: vercel 59.23.1 node-v24.18.0 win32 (x64)
+[client-debug] 2026-09-18T20:25:19.972Z Setting platform version to harcoded value 2
+[client-debug] 2026-09-18T20:25:19.972Z Creating the deployment and starting upload...
+[client-debug] 2026-09-18T20:25:19.973Z Determining necessary files for upload...
+[client-debug] 2026-09-18T20:25:19.973Z Creating deployment
+[client-debug] 2026-09-18T20:25:19.978Z Sending deployment creation API request
+> [debug] [2026-09-18T20:25:21.201Z] #1 ← 200 OK: sfo1::tldrb-1789763121436-62ff57dcbc9c [1.30s]
+[client-debug] 2026-09-18T20:25:21.844Z Deployment response: {"error":{"code":"missing_files","message":"Missing files","missing":["0fd81fff668891dd973b27cea4cec7ba8c313694","405ed2218b15089631b4169cde155d6905531cce","456b2e1c3b6ce1e8384943ca89d525e418190358","530ec0b1e2a9e06444526e16bb271548a4bf86bb","5e2d8cf4d5fb4ea9f62222913774118bbe7b325b","75abc68eda4e01dfacd6d6f174b1ac10bf8d08e5","82df64a30cb9397f7743f3e9eab57052137e06ef","b2207ae0ef3fc3550db6803f14c201275c02d98b"]}}
+[client-debug] 2026-09-18T20:25:21.844Z Error: Deployment request status is 400
+[client-debug] 2026-09-18T20:25:21.844Z 8 files are required to upload
+[client-debug] 2026-09-18T20:25:21.844Z Yielding a 'file-count' event
+> [debug] [2026-09-18T20:25:21.845Z] Total files 161, 8 changed
+> [debug] [2026-09-18T20:25:21.845Z] Spinner invoked (Uploading [--------------------] (0.0B/2.9MB)) with a 0ms delay
+[client-debug] 2026-09-18T20:25:21.846Z Building an upload list...
+[client-debug] 2026-09-18T20:25:21.848Z Starting upload
+[client-debug] 2026-09-18T20:25:21.849Z POST https://api.vercel.com/v2/files?teamId=team_IRSZaCUaVXaJvvpqK5qOGXng
+[client-debug] 2026-09-18T20:25:21.851Z POST https://api.vercel.com/v2/files?teamId=team_IRSZaCUaVXaJvvpqK5qOGXng
+[client-debug] 2026-09-18T20:25:21.852Z POST https://api.vercel.com/v2/files?teamId=team_IRSZaCUaVXaJvvpqK5qOGXng
+[client-debug] 2026-09-18T20:25:21.853Z POST https://api.vercel.com/v2/files?teamId=team_IRSZaCUaVXaJvvpqK5qOGXng
+[client-debug] 2026-09-18T20:25:21.855Z POST https://api.vercel.com/v2/files?teamId=team_IRSZaCUaVXaJvvpqK5qOGXng
+[client-debug] 2026-09-18T20:25:21.856Z POST https://api.vercel.com/v2/files?teamId=team_IRSZaCUaVXaJvvpqK5qOGXng
+[client-debug] 2026-09-18T20:25:21.857Z POST https://api.vercel.com/v2/files?teamId=team_IRSZaCUaVXaJvvpqK5qOGXng
+[client-debug] 2026-09-18T20:25:21.859Z POST https://api.vercel.com/v2/files?teamId=team_IRSZaCUaVXaJvvpqK5qOGXng
+[client-debug] 2026-09-18T20:25:22.695Z DONE in 846ms: POST https://api.vercel.com/v2/files?teamId=team_IRSZaCUaVXaJvvpqK5qOGXng
+[client-debug] 2026-09-18T20:25:22.695Z File 0fd81fff668891dd973b27cea4cec7ba8c313694 (C:\Users\Hp\Downloads\GCA-Paie-RH (2) (1) (1)\GCA-Paie-RH (4) (1) (1)\GCA-Paie-RH (3) (1)\GCA-Paie-RH (2) (1)\GCA-Paie-RH\GCA-Paie-RH\src\lib\payroll-engine.ts) uploaded
+[client-debug] 2026-09-18T20:25:22.695Z Yielding a 'file-uploaded' event
+> [debug] [2026-09-18T20:25:22.696Z] Uploaded: C:\Users\Hp\Downloads\GCA-Paie-RH (2) (1) (1)\GCA-Paie-RH (4) (1) (1)\GCA-Paie-RH (3) (1)\GCA-Paie-RH (2) (1)\GCA-Paie-RH\GCA-Paie-RH\src\lib\payroll-engine.ts (14.6KB)
+[client-debug] 2026-09-18T20:25:23.677Z DONE in 1823ms: POST https://api.vercel.com/v2/files?teamId=team_IRSZaCUaVXaJvvpqK5qOGXng
+[client-debug] 2026-09-18T20:25:23.677Z File 530ec0b1e2a9e06444526e16bb271548a4bf86bb (C:\Users\Hp\Downloads\GCA-Paie-RH (2) (1) (1)\GCA-Paie-RH (4) (1) (1)\GCA-Paie-RH (3) (1)\GCA-Paie-RH (2) (1)\GCA-Paie-RH\GCA-Paie-RH\vercel-deploy.log) uploaded
+[client-debug] 2026-09-18T20:25:23.677Z Yielding a 'file-uploaded' event
+> [debug] [2026-09-18T20:25:23.677Z] Uploaded: C:\Users\Hp\Downloads\GCA-Paie-RH (2) (1) (1)\GCA-Paie-RH (4) (1) (1)\GCA-Paie-RH (3) (1)\GCA-Paie-RH (2) (1)\GCA-Paie-RH\GCA-Paie-RH\vercel-deploy.log (1.58KB)
+[client-debug] 2026-09-18T20:25:23.780Z DONE in 1924ms: POST https://api.vercel.com/v2/files?teamId=team_IRSZaCUaVXaJvvpqK5qOGXng
+[client-debug] 2026-09-18T20:25:23.781Z File 75abc68eda4e01dfacd6d6f174b1ac10bf8d08e5 (C:\Users\Hp\Downloads\GCA-Paie-RH (2) (1) (1)\GCA-Paie-RH (4) (1) (1)\GCA-Paie-RH (3) (1)\GCA-Paie-RH (2) (1)\GCA-Paie-RH\GCA-Paie-RH\dist\index.html) uploaded
+[client-debug] 2026-09-18T20:25:23.781Z Yielding a 'file-uploaded' event
+> [debug] [2026-09-18T20:25:23.781Z] Uploaded: C:\Users\Hp\Downloads\GCA-Paie-RH (2) (1) (1)\GCA-Paie-RH (4) (1) (1)\GCA-Paie-RH (3) (1)\GCA-Paie-RH (2) (1)\GCA-Paie-RH\GCA-Paie-RH\dist\index.html (838B)
+[client-debug] 2026-09-18T20:25:24.719Z DONE in 2860ms: POST https://api.vercel.com/v2/files?teamId=team_IRSZaCUaVXaJvvpqK5qOGXng
+[client-debug] 2026-09-18T20:25:24.719Z File b2207ae0ef3fc3550db6803f14c201275c02d98b (C:\Users\Hp\Downloads\GCA-Paie-RH (2) (1) (1)\GCA-Paie-RH (4) (1) (1)\GCA-Paie-RH (3) (1)\GCA-Paie-RH (2) (1)\GCA-Paie-RH\GCA-Paie-RH\dist\assets\node.browser-BCw9CgnC.js) uploaded
+[client-debug] 2026-09-18T20:25:24.719Z Yielding a 'file-uploaded' event
+> [debug] [2026-09-18T20:25:24.720Z] Uploaded: C:\Users\Hp\Downloads\GCA-Paie-RH (2) (1) (1)\GCA-Paie-RH (4) (1) (1)\GCA-Paie-RH (3) (1)\GCA-Paie-RH (2) (1)\GCA-Paie-RH\GCA-Paie-RH\dist\assets\node.browser-BCw9CgnC.js (973B)
+> [debug] [2026-09-18T20:25:24.968Z] Spinner invoked (Uploading [=====---------------] (737.8KB/2.9MB)) with a 0ms delay
+[client-debug] 2026-09-18T20:25:25.850Z DONE in 3998ms: POST https://api.vercel.com/v2/files?teamId=team_IRSZaCUaVXaJvvpqK5qOGXng
+[client-debug] 2026-09-18T20:25:25.850Z File 456b2e1c3b6ce1e8384943ca89d525e418190358 (C:\Users\Hp\Downloads\GCA-Paie-RH (2) (1) (1)\GCA-Paie-RH (4) (1) (1)\GCA-Paie-RH (3) (1)\GCA-Paie-RH (2) (1)\GCA-Paie-RH\GCA-Paie-RH\src\data\types.ts) uploaded
+[client-debug] 2026-09-18T20:25:25.850Z Yielding a 'file-uploaded' event
+> [debug] [2026-09-18T20:25:25.850Z] Uploaded: C:\Users\Hp\Downloads\GCA-Paie-RH (2) (1) (1)\GCA-Paie-RH (4) (1) (1)\GCA-Paie-RH (3) (1)\GCA-Paie-RH (2) (1)\GCA-Paie-RH\GCA-Paie-RH\src\data\types.ts (26.08KB)
+[client-debug] 2026-09-18T20:25:26.248Z DONE in 4397ms: POST https://api.vercel.com/v2/files?teamId=team_IRSZaCUaVXaJvvpqK5qOGXng
+[client-debug] 2026-09-18T20:25:26.248Z File 405ed2218b15089631b4169cde155d6905531cce (C:\Users\Hp\Downloads\GCA-Paie-RH (2) (1) (1)\GCA-Paie-RH (4) (1) (1)\GCA-Paie-RH (3) (1)\GCA-Paie-RH (2) (1)\GCA-Paie-RH\GCA-Paie-RH\vercel-status.json) uploaded
+[client-debug] 2026-09-18T20:25:26.248Z Yielding a 'file-uploaded' event
+> [debug] [2026-09-18T20:25:26.249Z] Uploaded: C:\Users\Hp\Downloads\GCA-Paie-RH (2) (1) (1)\GCA-Paie-RH (4) (1) (1)\GCA-Paie-RH (3) (1)\GCA-Paie-RH (2) (1)\GCA-Paie-RH\GCA-Paie-RH\vercel-status.json (21.8KB)
+> [debug] [2026-09-18T20:25:32.341Z] Spinner invoked (Uploading [==========----------] (1.4MB/2.9MB)) with a 0ms delay
+> [debug] [2026-09-18T20:25:32.361Z] Spinner invoked (Uploading [===============-----] (2.2MB/2.9MB)) with a 0ms delay
+> [debug] [2026-09-18T20:25:40.169Z] Spinner invoked (Uploading [====================] (2.9MB/2.9MB)) with a 0ms delay
+[client-debug] 2026-09-18T20:25:41.720Z DONE in 19863ms: POST https://api.vercel.com/v2/files?teamId=team_IRSZaCUaVXaJvvpqK5qOGXng
+[client-debug] 2026-09-18T20:25:41.720Z File 82df64a30cb9397f7743f3e9eab57052137e06ef (C:\Users\Hp\Downloads\GCA-Paie-RH (2) (1) (1)\GCA-Paie-RH (4) (1) (1)\GCA-Paie-RH (3) (1)\GCA-Paie-RH (2) (1)\GCA-Paie-RH\GCA-Paie-RH\dist\assets\index.es-DvPgsTo9.js) uploaded
+[client-debug] 2026-09-18T20:25:41.720Z Yielding a 'file-uploaded' event
+> [debug] [2026-09-18T20:25:41.720Z] Uploaded: C:\Users\Hp\Downloads\GCA-Paie-RH (2) (1) (1)\GCA-Paie-RH (4) (1) (1)\GCA-Paie-RH (3) (1)\GCA-Paie-RH (2) (1)\GCA-Paie-RH\GCA-Paie-RH\dist\assets\index.es-DvPgsTo9.js (147.2KB)
+[client-debug] 2026-09-18T20:26:47.997Z DONE in 86142ms: POST https://api.vercel.com/v2/files?teamId=team_IRSZaCUaVXaJvvpqK5qOGXng
+[client-debug] 2026-09-18T20:26:47.997Z File 5e2d8cf4d5fb4ea9f62222913774118bbe7b325b (C:\Users\Hp\Downloads\GCA-Paie-RH (2) (1) (1)\GCA-Paie-RH (4) (1) (1)\GCA-Paie-RH (3) (1)\GCA-Paie-RH (2) (1)\GCA-Paie-RH\GCA-Paie-RH\dist\assets\index-Djdn4nCb.js) uploaded
+[client-debug] 2026-09-18T20:26:47.997Z Yielding a 'file-uploaded' event
+> [debug] [2026-09-18T20:26:47.997Z] Uploaded: C:\Users\Hp\Downloads\GCA-Paie-RH (2) (1) (1)\GCA-Paie-RH (4) (1) (1)\GCA-Paie-RH (3) (1)\GCA-Paie-RH (2) (1)\GCA-Paie-RH\GCA-Paie-RH\dist\assets\index-Djdn4nCb.js (2.66MB)
+[client-debug] 2026-09-18T20:26:47.998Z All files uploaded
+[client-debug] 2026-09-18T20:26:47.998Z Yielding a 'all-files-uploaded' event
+[client-debug] 2026-09-18T20:26:47.998Z Starting deployment creation
+[client-debug] 2026-09-18T20:26:47.998Z Creating deployment
+[client-debug] 2026-09-18T20:26:48.001Z Sending deployment creation API request
+[client-debug] 2026-09-18T20:26:51.868Z Deployment response: {"alias":["paie-pepinierebelkora-achoua-christians-projects.vercel.app"],"aliasAssigned":false,"automaticAliases":["paie-pepinierebelkora-achoua-christians-projects.vercel.app"],"bootedAt":1789763210173,"buildingAt":1789763210173,"buildSkipped":false,"createdAt":1789763210173,"creator":{"uid":"uAK0gTS7TJ5SMjoYOUInOLzV","username":"monentrepriselegale-6238"},"duration":{},"id":"dpl_DBES18rZkbvKFQLZ7vTvK1dLDcNm","name":"paie-pepinierebelkora","meta":{"githubCommitAuthorName":"Christian Agnamon","githubCommitAuthorEmail":"christian.agnamon@pepinierebelkora.com","githubCommitMessage":"Affichage responsive : téléphone, tablette, grand écran","githubCommitOrg":"Chris77151","githubCommitRef":"main","githubCommitRepo":"paie-belkora","githubCommitSha":"ebfa7a9689c586b5056be43e23537920805267e7","githubDeployment":"1","githubOrg":"Chris77151","githubRepo":"paie-belkora","gitDirty":"1","gitRootDirectory":"","actor":"github_copilot_vscode_agent"},"originCacheRegion":"iad1","project":{"id":"prj_x7XGrbvwiRChtVsX391NANOjaFgP","name":"paie-pepinierebelkora","framework":"vite"},"public":false,"readyState":"INITIALIZING","regions":["iad1"],"source":"cli","status":"INITIALIZING","target":"production","team":{"id":"team_IRSZaCUaVXaJvvpqK5qOGXng","name":"Achoua Christian's projects","slug":"achoua-christians-projects"},"type":"LAMBDAS","url":"paie-pepinierebelkora-gxkftsy2z-achoua-christians-projects.vercel.app","version":2,"previewCommentsEnabled":true,"oidcTokenClaims":{"sub":"owner:achoua-christians-projects:project:paie-pepinierebelkora:environment:production","iss":"https://oidc.vercel.com/achoua-christians-projects","scope":"owner:achoua-christians-projects:project:paie-pepinierebelkora:environment:production","aud":"https://vercel.com/achoua-christians-projects","owner":"achoua-christians-projects","owner_id":"team_IRSZaCUaVXaJvvpqK5qOGXng","project":"paie-pepinierebelkora","project_id":"prj_x7XGrbvwiRChtVsX391NANOjaFgP","environment":"production","plan":"hobby"},"lambdas":[{"id":"bld_d8pgo8vdk","createdAt":1789763209877,"entrypoint":".","readyState":"READY","readyStateAt":1789763209877,"output":[]}],"aliasAssignedAt":null,"build":{"env":[]},"builds":[],"createdIn":"sfo1","env":[],"functions":null,"inspectorUrl":"https://vercel.com/achoua-christians-projects/paie-pepinierebelkora/DBES18rZkbvKFQLZ7vTvK1dLDcNm","isInConcurrentBuildsQueue":false,"isInSystemBuildsQueue":true,"ownerId":"team_IRSZaCUaVXaJvvpqK5qOGXng","plan":"hobby","projectId":"prj_x7XGrbvwiRChtVsX391NANOjaFgP","resourceConfig":{"buildMachine":{"defaultPurchaseType":"basic","purchaseType":"basic","machineSelectionType":"fixed","selectionSource":"plan-default"}},"projectSettings":{"buildCommand":"npm run build","devCommand":null,"framework":"vite","commandForIgnoringBuildStep":null,"installCommand":null,"outputDirectory":"dist","speedInsights":{"id":"gNc6qalqfw4U0PJLtBtRl9TmMBc","hasData":false},"webAnalytics":{"id":"Y5qL9dX5AkhHsji5B2vY9HgC9"},"nodeVersion":"24.x"},"routes":[{"src":"^(?:/(.*))$","headers":{"X-Frame-Options":"DENY","X-Content-Type-Options":"nosniff","Referrer-Policy":"strict-origin-when-cross-origin","X-Robots-Tag":"noindex, nofollow"},"continue":true},{"handle":"filesystem"},{"src":"^/odoo(?:/((?:[^/]+?)(?:/(?:[^/]+?))*))?$","dest":"https://pepiniere-belkora.odoo.com/$1","check":true}],"config":{"version":1,"secureComputePrimaryRegion":null,"secureComputeFallbackRegion":null,"functionTimeout":300,"functionType":"fluid","functionMemoryType":"standard","isUsingActiveCPU":true,"resourceConfig":{"buildMachine":{"defaultPurchaseType":"basic","purchaseType":"basic","machineSelectionType":"fixed","selectionSource":"plan-default"},"buildQueue":{"configuration":"SKIP_NAMESPACE_QUEUE"}}},"attribution":{"commitMeta":{"name":"Christian Agnamon","email":"christian.agnamon@pepinierebelkora.com","isVerified":false},"gitUser":{"id":282191677,"login":"christianagnamon","type":"user","provider":"github"}}}
+[client-debug] 2026-09-18T20:26:51.868Z Deployment created
+[client-debug] 2026-09-18T20:26:51.868Z Yielding a 'created' event
+  Inspect         https://vercel.com/achoua-christians-projects/paie-pepinierebelkora/DBES18rZkbvKFQLZ7vTvK1dLDcNm
+  Production      https://paie-pepinierebelkora-gxkftsy2z-achoua-christians-projects.vercel.app
+https://paie-pepinierebelkora-gxkftsy2z-achoua-christians-projects.vercel.app> [debug] [2026-09-18T20:26:51.888Z] Spinner invoked (Building…) with a 0ms delay
+> [debug] [2026-09-18T20:26:51.889Z] #2 → GET https://api.vercel.com/v3/now/deployments/dpl_DBES18rZkbvKFQLZ7vTvK1dLDcNm/events?direction=forward&follow=1&format=lines&teamId=team_IRSZaCUaVXaJvvpqK5qOGXng
+[client-debug] 2026-09-18T20:26:51.889Z Waiting for deployment to be ready...
+[client-debug] 2026-09-18T20:26:51.890Z Waiting for builds and the deployment to complete...
+> [debug] [2026-09-18T20:27:15.092Z] #2 ← 200 OK: sfo1::t4nxb-1789763212661-3ef0d54e9425 [23.20s]
+[client-debug] 2026-09-18T20:46:44.292Z Deployment state changed to READY
+[client-debug] 2026-09-18T20:46:44.293Z Yielding a 'ready' event
+[2K[1A[2K[G  Production      https://paie-pepinierebelkora-gxkftsy2z-achoua-christians-projects.vercel.app
+> [debug] [2026-09-18T20:46:44.293Z] Spinner invoked (Completing…) with a 0ms delay
+[client-debug] 2026-09-18T21:05:55.378Z An unexpected error occurred while waiting for deployment to be ready
+[client-debug] 2026-09-18T21:05:55.378Z Yielding a 'error' event
+> [debug] [2026-09-18T21:05:55.436Z] Error: Error: fetch failed
+Error: fetch failed
+    at Now.handleDeploymentError (file:///C:/Users/Hp/AppData/Local/node-portable/node-v24.18.0-win-x64/node_modules/vercel/dist/chunks/chunk-FZH7RIRX.js:12:3753)
+    at processDeployment (file:///C:/Users/Hp/AppData/Local/node-portable/node-v24.18.0-win-x64/node_modules/vercel/dist/chunks/chunk-FZH7RIRX.js:10:10289)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async Now.create (file:///C:/Users/Hp/AppData/Local/node-portable/node-v24.18.0-win-x64/node_modules/vercel/dist/chunks/chunk-FZH7RIRX.js:12:1240)
+    at async createDeploy (file:///C:/Users/Hp/AppData/Local/node-portable/node-v24.18.0-win-x64/node_modules/vercel/dist/commands/deploy/index.js:7:6023)
+    at async handleDefaultDeploy (file:///C:/Users/Hp/AppData/Local/node-portable/node-v24.18.0-win-x64/node_modules/vercel/dist/commands/deploy/index.js:25:3252)
+    at async _Span.trace (C:\Users\Hp\AppData\Local\node-portable\node-v24.18.0-win-x64\node_modules\vercel\node_modules\@vercel\build-utils\dist\index.js:109:4571)
+    at async main (file:///C:/Users/Hp/AppData/Local/node-portable/node-v24.18.0-win-x64/node_modules/vercel/dist/index.js:13:24274)
+> [debug] [2026-09-18T21:05:55.466Z] handling error: Error: fetch failed
+    at Now.handleDeploymentError (file:///C:/Users/Hp/AppData/Local/node-portable/node-v24.18.0-win-x64/node_modules/vercel/dist/chunks/chunk-FZH7RIRX.js:12:3753)
+    at processDeployment (file:///C:/Users/Hp/AppData/Local/node-portable/node-v24.18.0-win-x64/node_modules/vercel/dist/chunks/chunk-FZH7RIRX.js:10:10289)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async Now.create (file:///C:/Users/Hp/AppData/Local/node-portable/node-v24.18.0-win-x64/node_modules/vercel/dist/chunks/chunk-FZH7RIRX.js:12:1240)
+    at async createDeploy (file:///C:/Users/Hp/AppData/Local/node-portable/node-v24.18.0-win-x64/node_modules/vercel/dist/commands/deploy/index.js:7:6023)
+    at async handleDefaultDeploy (file:///C:/Users/Hp/AppData/Local/node-portable/node-v24.18.0-win-x64/node_modules/vercel/dist/commands/deploy/index.js:25:3252)
+    at async _Span.trace (C:\Users\Hp\AppData\Local\node-portable\node-v24.18.0-win-x64\node_modules\vercel\node_modules\@vercel\build-utils\dist\index.js:109:4571)
+    at async main (file:///C:/Users/Hp/AppData/Local/node-portable/node-v24.18.0-win-x64/node_modules/vercel/dist/index.js:13:24274)
+Error: fetch failed
+> [debug] [2026-09-18T21:05:57.878Z] Telemetry subprocess killed due to timeout
+> [debug] [2026-09-18T21:05:57.897Z] Telemetry subprocess exited with code null

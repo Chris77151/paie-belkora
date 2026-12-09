@@ -106,6 +106,26 @@ describe("pointage-pdf", () => {
     expect(r.rows[2]).toMatchObject({ name: "mohamed hailam", jours: 7.9, montantDu: 1081.5 });
   });
 
+  it("décalage d'une colonne redressé (Aziz 18-31/10 : Bonus lu comme Montant)", () => {
+    // En-tête SANS colonne Bonus (ancre Montant tombée sur les valeurs du Bonus) :
+    // « 180,00 » atterrit en Montant, « 1 500,00 » en Avances → avance > brut.
+    // Taux tranche : 180/13,4 impossible, 1500/13,4 plausible → Montant repris à
+    // 1 500, avance à 0, double anomalie (décalage + équation fiche incohérente).
+    const hdr: [string, number][] = [
+      ["Nom", 40], ["ouvriers", 70], ["code", 120], ["TOT", 300],
+      ["Heures", 340], ["sup", 360],
+      ["Montant", 390], ["Avances", 505], ["Reste", 560],
+    ];
+    const pg = page([
+      hdr,
+      [["Aziz chlima", 40], ["H", 120], ["13,4", 300], ["5", 355], ["180,00", 385], ["1 500,00", 505], ["180,00", 560]],
+    ]);
+    const r = mapPdfPagesToPointage([pg]);
+    expect(r.rows).toHaveLength(1);
+    expect(r.rows[0]).toMatchObject({ name: "Aziz chlima", jours: 13.4, montantDu: 1500, avance: 0, net: 180 });
+    expect(r.anomalies.filter((a) => a.kind === "montant_incoherent").length).toBeGreaterThanOrEqual(2);
+  });
+
   it("TOT illisible : ligne gardée à jours 0 + anomalie, jamais devinée", () => {
     const pg = page([
       HEADER,
@@ -115,5 +135,48 @@ describe("pointage-pdf", () => {
     expect(r.rows).toHaveLength(1);
     expect(r.rows[0]).toMatchObject({ name: "Y", jours: 0, montantDu: 1500 });
     expect(r.anomalies.some((a) => a.kind === "jours_incertains")).toBe(true);
+  });
+
+  it("fiche 18-31/10/2026 : TOTAL GENERAL différé, note « payée par » chiffrée, débris ignorés", () => {
+    const pg = page([
+      [["DATE QUINZAINE:", 20], ["DU:", 120], ["18/10/2026", 150], ["AU:", 210], ["31/10/2026", 240]],
+      HEADER,
+      [["traveaux exterieur normal", 40]],
+      [["170/150", 40]],
+      [["Montant", 440], ["Avances", 500], ["Reste", 560], ["à", 575], ["payer", 590]],
+      [["OUVRIERS D", 40]],
+      [["RACHID CHALH", 40], ["H", 120], ["12,7", 300], ["1 650,00", 440], ["-", 500], ["1 650,00", 560]],
+      [["caisse de karim fitah", 40], ["H", 120], ["200,00", 440], ["200,00", 560]],
+      [["bouazza transport", 40], ["H", 120], ["2 175,00", 440], ["1 200,00", 500], ["975,00", 560]],
+      [["TOTAL GENERAL", 40]],
+      [["79", 200], ["64 830,00", 440], ["45 400,00", 500], ["19 430,00", 560]],
+      [["€", 20], ["1500", 60], ["aziz", 100], ["chlima", 160], ["payée", 220], ["par", 270], ["mya", 310], ["par", 350], ["vireme", 390]],
+    ]);
+    const r = mapPdfPagesToPointage([pg]);
+    expect(r.periodeDetectee).toBe("du 18/10/2026 au 31/10/2026");
+    // Seul le vrai ouvrier passe ; caisses et transporteur = charges exclues.
+    expect(r.rows).toHaveLength(1);
+    expect(r.rows[0]).toMatchObject({ name: "RACHID CHALH", jours: 12.7, montantDu: 1650 });
+    expect(r.anomalies.filter((a) => a.kind === "non_salarial_exclu")).toHaveLength(2);
+    // Totaux lus sur la ligne suivante (ancrés, jamais positionnels), note
+    // « payée par » conservée malgré le 1500 de tête.
+    expect(r.totauxFiche).toMatchObject({ brut: 64830, avances: 45400, net: 19430 });
+    expect(r.notes.some((n) => /payée par mya/i.test(n))).toBe(true);
+    // Débris (traveaux, 170/150, second en-tête) : aucune anomalie parasite.
+    expect(r.anomalies.some((a) => /traveaux|170/i.test(a.name))).toBe(false);
+  });
+
+  it("totaux différés ancrés : l'ordre des mots en x ne peut plus inverser avances/net", () => {
+    // Bande « 79 … » dont les montants arrivent dans le désordre en x
+    // (mise en page RTL du tableur) : l'ancrage colonnes tranche, pas la position.
+    const pg = page([
+      HEADER,
+      [["OUVRIERS D", 40]],
+      [["RACHID CHALH", 40], ["H", 120], ["12,7", 300], ["1 650,00", 440], ["-", 500], ["1 650,00", 560]],
+      [["TOTAL GENERAL", 40]],
+      [["19 430,00", 560], ["45 400,00", 500], ["64 830,00", 440], ["79", 200]],
+    ]);
+    const r = mapPdfPagesToPointage([pg]);
+    expect(r.totauxFiche).toMatchObject({ brut: 64830, avances: 45400, net: 19430 });
   });
 });

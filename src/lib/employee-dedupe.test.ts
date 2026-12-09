@@ -4,7 +4,9 @@ import {
   duplicateNameKey,
   employeeScore,
   employeesConflict,
+  employeesStrongConflict,
   findDuplicateGroups,
+  forceMergeEmployees,
   mergeDuplicateEmployees,
   ndMatchKey,
 } from "./employee-dedupe";
@@ -84,6 +86,47 @@ describe("employee-dedupe — fusion sûre", () => {
     const r = mergeDuplicateEmployees(s);
     expect(r.merged).toBe(0);
     expect(r.conflicts).toBe(1);
+    expect(s.employees).toHaveLength(2); // intacts
+  });
+
+  it("cas Brahim Swafa : matricules différents sans CIN/CNSS → conflit FAIBLE, fusion arbitrée", () => {
+    const a = emp({ id: "a", firm_id: "f1", first_name: "Brahim", last_name: "Swafa", matricule: "ND-PEP-03", contract_type: "CDD", site: "Sidi Yahya" });
+    const b = emp({ id: "b", firm_id: "f1", first_name: "Brahim", last_name: "SWAFA", matricule: "PB-104", contract_type: "CDI", site: "Pépinière" });
+    // Conflit faible (matricule), PAS fort (aucune CIN/CNSS) : jamais d'auto-fusion aveugle…
+    expect(employeesConflict(a, b)).toBe("matricule");
+    expect(employeesStrongConflict(a, b)).toBeNull();
+    const g = findDuplicateGroups([a, b]);
+    expect(g).toHaveLength(1);
+    expect(g[0].mergeableIds).toHaveLength(0);
+    expect(g[0].softConflicts).toHaveLength(1);
+    const s = state([a, b], {
+      payslips: [{ id: "s1", period_id: "p", employee_id: "b", input: {}, result: null } as never],
+    });
+    const auto = mergeDuplicateEmployees(s);
+    expect(auto.merged).toBe(0); // auto ne touche pas aux conflits faibles
+    expect(s.employees).toHaveLength(2);
+    // …mais la fusion arbitrée (« même personne » confirmé) repointe et supprime.
+    const f = forceMergeEmployees(s, g[0].keeperId, [g[0].keeperId === "a" ? "b" : "a"]);
+    expect(f.blocked).toBeUndefined();
+    expect(f.merged).toBe(1);
+    expect(f.repointed).toBe(1);
+    expect(s.employees).toHaveLength(1);
+    expect(s.payslips[0].employee_id).toBe(g[0].keeperId);
+  });
+
+  it("lien Odoo différent seul : pas un conflit (salarié recréé côté Odoo)", () => {
+    const a = emp({ id: "a", first_name: "Brahim", last_name: "Swafa", matricule: "ND-PEP-03" });
+    const b = emp({ id: "b", first_name: "Brahim", last_name: "SWAFA", matricule: "ND-PEP-03", _odoo_id: 99 } as never);
+    expect(employeesConflict(a, b)).toBeNull();
+  });
+
+  it("fusion arbitrée REFUSÉE sur conflit fort (CIN divergentes)", () => {
+    const s = state([
+      emp({ id: "a", first_name: "Mohamed", last_name: "Alaoui", cin: "AA1" }),
+      emp({ id: "b", first_name: "Mohamed", last_name: "Alaoui", cin: "BB2" }),
+    ]);
+    const f = forceMergeEmployees(s, "a", ["b"]);
+    expect(f.blocked).toBe("cin");
     expect(s.employees).toHaveLength(2); // intacts
   });
 });

@@ -16,7 +16,7 @@
  * fiche), anti-doublon (versement déjà présent = ignoré et compté), étanchéité
  * non-déclarés (sans CNSS uniquement).
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as XLSX from "xlsx";
 import { Upload, X } from "@/components/icons";
 import { actions, currentFirm, employeesOfFirm, uid, useStore } from "@/data/store";
@@ -32,8 +32,29 @@ import {
 } from "@/lib/pointage-kenitra";
 import { classerLigne } from "@/lib/jours-anomalies";
 import {
-  detectTrueEntity, findPaidElsewhere, type EntityDetection,
+  detectTrueEntity, findPaidElsewhere, resolveRowFirm, type EntityDetection,
+  type RowFirmResolution,
 } from "@/lib/entity-detect";
+
+/** Nom court d'entité pour la colonne de répartition (CHAKIR / MIYA / Pépinière…). */
+function shortFirmName(name: string): string {
+  const up = name.toUpperCase();
+  if (up.includes("CHAKIR")) return "CHAKIR";
+  if (up.includes("MIYA")) return "MIYA";
+  if (up.includes("PINI") || up.includes("PEP")) return "Pépinière";
+  if (up.includes("AHMED")) return "Ahmed";
+  return name.split(" ")[0] ?? name;
+}
+
+/** Libellé du motif d'affectation d'une ligne à son entité. */
+function reasonLabel(r: RowFirmResolution): string {
+  switch (r.reason) {
+    case "note-fiche": return `note fiche : « ${r.source} »`;
+    case "salarie-existant": return `salarié connu : ${r.source}`;
+    case "repli-entite": return "nouveau : entité par défaut";
+    case "ambiguite-homonyme": return "homonyme multi-entités : à trancher";
+  }
+}
 
 /** Une ligne analysée, reportée telle quelle dans « Saisir un versement ». */
 export interface PrefillVersement {
@@ -84,7 +105,11 @@ export default function PointageImportDialog(
   const [pdfNotes, setPdfNotes] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<{ added: number; reused: number; skipped: number; doublons: number; net: number } | null>(null);
+  const [done, setDone] = useState<{
+    perFirm: { id: string; name: string; added: number; reused: number; skipped: number; doublons: number; completes: number; rejetes: number; net: number }[];
+    ambiguous: string[];
+    rejetees: string[];
+  } | null>(null);
   // Vraie entité DÉTECTÉE depuis le document (cartouche > mots-clés > lieu) :
   // l'import ne cible que cette entité — jamais la société affichée par défaut.
   const [detection, setDetection] = useState<EntityDetection | null>(null);
@@ -119,6 +144,31 @@ export default function PointageImportDialog(
   );
   const aVerifier = verdicts.filter((v) => v.verdict === "faux-positif");
   const enAnomalie = verdicts.filter((v) => v.verdict === "anomalie" || v.verdict === "anomalie-documentee");
+
+  // Répartition LIGNE PAR LIGNE vers l'entité d'appartenance (fiches
+  // multi-entités 18-31/10/2026 : OUVRIERS D/N.D + par miya production/gotion
+  // dans UNE seule fiche). Priorité : note de la fiche visant le salarié, puis
+  // salarie déjà connu (son entité fait foi, jamais déplacé), sinon entité par
+  // défaut (création). Homonymie multi-entités = signalée, repli + arbitrage.
+  const rowPlans: RowFirmResolution[] = useMemo(() => {
+    const refs = s.firms.map((f) => ({ id: f.id, name: f.name, city: (f as { city?: string }).city }));
+    return rows.map((row) => resolveRowFirm({
+      rowName: row.name, notes: pdfNotes, employees: s.employees,
+      firms: refs, fallbackFirmId: targetFirmId,
+    }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, pdfNotes, s.employees, s.firms, targetFirmId]);
+  const planByFirm = useMemo(() => {
+    const m = new Map<string, number>();
+    rowPlans.forEach((p) => m.set(p.firmId, (m.get(p.firmId) ?? 0) + 1));
+    return [...m.entries()].map(([id, count]) => ({
+      id, count, name: s.firms.find((f) => f.id === id)?.name ?? id,
+    }));
+  }, [rowPlans, s.firms]);
+  const ambiguousPlans = useMemo(
+    () => rowPlans.filter((p) => p.reason === "ambiguite-homonyme"),
+    [rowPlans],
+  );
 
   async function onPick(file: File | undefined) {
     if (!file) return;
@@ -189,24 +239,25 @@ export default function PointageImportDialog(
     }
   }
 
-  /** Retrouve (sans créer) le salarié sans-CNSS apparié à un nom, dans l'entité cible. */
-  function findTargetEmployee(name: string): { id: string } | null {
+  /** Retrouve (sans créer) le salarié apparié à un nom, dans UNE entité donnée. */
+  function findEmployeeInFirm(name: string, firmId: string): { id: string } | null {
     const normKey = (n: string) => n.trim().replace(/\s+/g, " ").toLowerCase();
     const exact = s.employees.find(
-      (e) => e.firm_id === targetFirm.id && normKey(`${e.first_name} ${e.last_name}`) === normKey(name),
+      (e) => e.firm_id === firmId && normKey(`${e.first_name} ${e.last_name}`) === normKey(name),
     );
     const loose = exact ?? s.employees.find(
-      (e) => e.firm_id === targetFirm.id && samePersonLoose(`${e.first_name} ${e.last_name}`, name),
+      (e) => e.firm_id === firmId && samePersonLoose(`${e.first_name} ${e.last_name}`, name),
     );
     return loose ? { id: loose.id } : null;
   }
 
-  /** Reporte UNE ligne analysée dans « Saisir un versement » (année/mois/quinzaine déduits). */
-  function prefillRow(row: PointageRow) {
+  /** Reporte UNE ligne analysée dans « Saisir un versement » (entité résolue + année/mois/quinzaine déduits). */
+  function prefillRow(row: PointageRow, idx: number) {
     if (!onPrefill || !derived) return;
-    const hit = findTargetEmployee(row.name);
+    const fid = rowPlans[idx]?.firmId ?? targetFirm.id;
+    const hit = findEmployeeInFirm(row.name, fid);
     onPrefill({
-      firmId: targetFirm.id,
+      firmId: fid,
       employeeId: hit?.id ?? null,
       employeeName: row.name,
       jours: row.jours, brut: row.montantDu, avance: row.avance,
@@ -232,105 +283,187 @@ export default function PointageImportDialog(
     try {
       const p = getParams(derived.year);
       const normKey = (n: string) => n.trim().replace(/\s+/g, " ").toLowerCase();
-      const byKey = new Map(
-        s.employees.filter((e) => e.firm_id === targetFirm.id).map((e) => [`${targetFirm.id}::${normKey(`${e.first_name} ${e.last_name}`)}`, e]),
+      const firmsById = new Map(s.firms.map((f) => [f.id, f]));
+      const byKeyAll = new Map(
+        s.employees.map((e) => [`${e.firm_id}::${normKey(`${e.first_name} ${e.last_name}`)}`, e]),
       );
-      // Anti-doublon : un versement identique déjà présent (salarié + jours + brut +
-      // avance + période exacte) est ignoré et compté, jamais dupliqué — réimporter
-      // la même fiche est donc sans effet (ex. Kenitra 04–17/10 déjà auto-importée).
+      // Anti-doublon : un versement identique déjà présent (entité + salarié +
+      // jours + brut + avance + période exacte) est ignoré et compté, jamais
+      // dupliqué — réimporter la même fiche est donc sans effet.
       const per = periode.trim();
       const existingKeys = new Set(
-        (s.nonDeclarePayments ?? []).filter((x) => x.firm_id === targetFirm.id).map(
-          (x) => `${x.employee_id}|${x.jours}|${x.brut_verse}|${x.avance_deduite ?? 0}|${(x.periode ?? "").trim()}`,
+        (s.nonDeclarePayments ?? []).map(
+          (x) => `${x.firm_id}|${x.employee_id}|${x.jours}|${x.brut_verse}|${x.avance_deduite ?? 0}|${(x.periode ?? "").trim()}`,
         ),
       );
-      let added = 0, reused = 0, skipped = 0, doublons = 0, net = 0;
+      type FirmStats = { added: number; reused: number; skipped: number; doublons: number; completes: number; rejetes: number; net: number };
+      const statsOf = new Map<string, FirmStats>();
+      const stats = (fid: string): FirmStats => {
+        let st = statsOf.get(fid);
+        if (!st) { st = { added: 0, reused: 0, skipped: 0, doublons: 0, completes: 0, rejetes: 0, net: 0 }; statsOf.set(fid, st); }
+        return st;
+      };
+      const touched = new Set<string>();
+      const ambiguites: string[] = [];
       const doublonNames: string[] = [];
+      const rejetees: string[] = [];
       const stamp = new Date().toISOString().slice(0, 10);
       const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
       const firmNameOf = (id: string): string => s.firms.find((f) => f.id === id)?.name ?? id;
       rows.forEach((row, i) => {
+        // Entité d'appartenance de CETTE ligne (note fiche > salarié connu >
+        // repli) : chaque versement part dans la bonne entité, jamais tout
+        // dans la société affichée.
+        const plan = rowPlans[i];
+        const fid = plan?.firmId ?? targetFirm.id;
+        const dest = firmsById.get(fid) ?? targetFirm;
+        const st = stats(dest.id);
+        if (plan?.reason === "ambiguite-homonyme") {
+          const cands = plan.candidats.map((c) => shortFirmName(firmNameOf(c))).join(" / ");
+          if (ambiguites.length < 8) ambiguites.push(`${row.name} (homonyme ${cands} → repli ${shortFirmName(dest.name)}, à trancher)`);
+        }
         // Réalité inter-entités (un humain = un seul versement par période exacte) :
         // déjà payé AILLEURS aux mêmes montants → ignoré ici, jamais re-payé.
         const ailleurs = findPaidElsewhere({
           name: row.name, periode: per, brut: row.montantDu, avance: row.avance,
-          excludeFirmId: targetFirm.id,
+          excludeFirmId: dest.id,
           payments: s.nonDeclarePayments ?? [],
           employees: s.employees,
           firmNameOf,
         });
         if (ailleurs) {
-          doublons += 1;
+          st.doublons += 1;
           if (doublonNames.length < 8) doublonNames.push(`${row.name} (déjà payé ${ailleurs.firmName})`);
           return;
         }
-        const key = `${targetFirm.id}::${normKey(row.name)}`;
-        let emp = byKey.get(key);
+        const key = `${dest.id}::${normKey(row.name)}`;
+        let emp = byKeyAll.get(key);
         if (!emp) {
           // Repli : espaces parasites de la couche texte PDF (« sou fi ane
           // kadiri » = « soufiane kadiri ») — la fiche EXISTANTE (nom canonique)
           // est réutilisée, jamais un doublon « sou fi ane ».
           const hit = s.employees.find(
-            (e) => e.firm_id === targetFirm.id && samePersonLoose(`${e.first_name} ${e.last_name}`, row.name),
+            (e) => e.firm_id === dest.id && samePersonLoose(`${e.first_name} ${e.last_name}`, row.name),
           );
           if (hit) emp = hit as never;
         }
         if (!emp) {
           const tokens = row.name.trim().split(/\s+/);
           emp = {
-            id: uid("emp"), firm_id: targetFirm.id,
+            id: uid("emp"), firm_id: dest.id,
             // Nom de famille inconnu : laissé VIDE — un placeholder casserait
             // l'appariement au prochain passage (même règle que les imports).
             first_name: tokens[0] ?? row.name, last_name: tokens.slice(1).join(" "),
             matricule: `PTG-${stamp.replaceAll("-", "").slice(2)}-${String(i + 1).padStart(3, "0")}`,
-            hire_date: derived.from, contract_type: "CDD", position: "Ouvrier", site: targetFirm.city ?? "Kénitra",
+            hire_date: derived.from, contract_type: "CDD", position: "Ouvrier", site: (dest as { city?: string }).city ?? "Kénitra",
             base_hourly_rate: p.smigHourly, monthly_hours: p.legalMonthlyHours,
             dependents: 0, is_active: true,
           } as never;
           actions.upsertEmployee(emp as never);
-          byKey.set(key, emp);
-          added += 1;
-        } else reused += 1;
-        if (((emp as { cnss_number?: string }).cnss_number ?? "").trim()) { skipped += 1; return; } // déclaré → paie normale
-        const payKey = `${(emp as { id: string }).id}|${row.jours}|${row.montantDu}|${row.avance}|${per}`;
-        if (existingKeys.has(payKey)) { skipped += 1; return; } // déjà présent
+          byKeyAll.set(key, emp);
+          st.added += 1;
+        } else st.reused += 1;
+        if (((emp as { cnss_number?: string }).cnss_number ?? "").trim()) { st.skipped += 1; return; } // déclaré → paie normale
+        const payKey = `${dest.id}|${(emp as { id: string }).id}|${row.jours}|${row.montantDu}|${row.avance}|${per}`;
+        if (existingKeys.has(payKey)) { st.skipped += 1; return; } // déjà présent
+        // Garde-fou net IMPOSSIBLE (fiche 18-31/10 Aziz : avance 1 500 > brut 180
+        // → net −1 320 exporté tel quel sur la fiche) : avance STRICTEMENT
+        // supérieure au brut = décalage de colonne ou erreur de fiche — JAMAIS
+        // importé, à trancher sur la fiche source (net 0 soldé reste légitime).
+        if ((row.montantDu > 0 || row.avance > 0) && row.montantDu - row.avance < 0) {
+          st.rejetes += 1;
+          if (rejetees.length < 8) rejetees.push(`${row.name} (${row.jours} j, brut ${row.montantDu} − avance ${row.avance} = net négatif)`);
+          return;
+        }
+        // Complétion des jours en attente (lots caisse Q2 CHAKIR : jours 0 + note,
+        // jamais devinés) : même salarié, même rattachement, jours à 0 → on
+        // COMPLÈTE le versement existant avec les jours réels du pointage,
+        // sans toucher aux montants versés (le versement fait foi, pas le dû
+        // pointé). Évite le doublon « 0 j + X j » et fait réapparaître les
+        // vrais jours dans Mouvements puis dans la fiche d'émargement.
+        const empId = (emp as { id: string }).id;
+        if (row.jours > 0) {
+          const candidats = (s.nonDeclarePayments ?? []).filter(
+            (x) => x.firm_id === dest.id && x.employee_id === empId
+              && x.year === derived.year && x.month === derived.month
+              && (x.quinzaine ?? derived.quinzaine) === derived.quinzaine
+              && (x.jours ?? 0) === 0 && ((x.periode ?? "").trim() === "" || (x.periode ?? "").trim() === per),
+          );
+          // Priorité au même montant versé (même réalité), sinon premier en attente.
+          const memeMontant = candidats.find(
+            (x) => Math.abs((x.brut_verse ?? 0) - row.montantDu) <= 0.02
+              && Math.abs((x.avance_deduite ?? 0) - row.avance) <= 0.02,
+          );
+          const cible = memeMontant ?? candidats[0];
+          if (cible) {
+            const tauxCible = tauxJournalierImplicite(row.montantDu, row.jours);
+            actions.upsertNonDeclarePayment({
+              ...cible,
+              jours: row.jours,
+              section: row.section || cible.section,
+              periode: (cible.periode ?? "").trim() ? cible.periode : per,
+              note: `${cible.note ?? ""} | Jours complétés depuis pointage ${per} (${row.section} — Cat. ${row.cat} — ${row.jours} j, taux ≈ ${tauxCible ?? "—"} DH/j)`.trim(),
+            });
+            existingKeys.add(`${dest.id}|${empId}|${row.jours}|${cible.brut_verse}|${cible.avance_deduite ?? 0}|${((cible.periode ?? "").trim() ? cible.periode! : per).trim()}`);
+            touched.add(dest.id);
+            st.completes += 1;
+            return;
+          }
+        }
         const taux = tauxJournalierImplicite(row.montantDu, row.jours);
         actions.upsertNonDeclarePayment(
           buildPayment({
-            id: uid("ndp"), firm_id: targetFirm.id, employee_id: (emp as { id: string }).id,
+            id: uid("ndp"), firm_id: dest.id, employee_id: (emp as { id: string }).id,
             year: derived.year, month: derived.month,
             jours: row.jours, brut_verse: row.montantDu, avance_deduite: row.avance,
             mode: "especes", section: row.section, periode: per || undefined,
             quinzaine: derived.quinzaine,
-            note: `Import pointage ${fileName || "saisie"} — ${row.section} — ${per} — Cat. ${row.cat} — ${row.jours} j → ${row.montantDu} DH (taux ≈ ${taux ?? "—"} DH/j)`,
+            note: `Import pointage ${fileName || "saisie"} — ${row.section} — ${per} — Cat. ${row.cat} — ${row.jours} j → ${row.montantDu} DH (taux ≈ ${taux ?? "—"} DH/j) — ${shortFirmName(dest.name)} (${plan?.reason ?? "repli-entite"})${plan?.reason === "note-fiche" && plan.source ? ` — ${plan.source}` : ""}`,
             created_at: new Date().toISOString(), created_by: "import-pointage-kenitra",
           }),
         );
         existingKeys.add(payKey);
-        net = r2(net + row.montantDu - row.avance);
+        touched.add(dest.id);
+        st.net = r2(st.net + row.montantDu - row.avance);
       });
-      // Preuve traçable : archive du fichier source (binaire + fiche), rattachée
-      // à l'année/mois DÉDUITS de la fiche (pas à la date du jour).
+      // Preuve traçable : le fichier source est archivé dans CHAQUE entité
+      // alimentée (année/mois DÉDUITS de la fiche, pas date du jour).
+      // Sans versement (tout ignoré), repli sur l'entité par défaut (preuve conservée).
+      const proofFirms = touched.size ? [...touched] : [targetFirm.id];
       if (fileBytes && fileName) {
-        try {
-          const id = actions.addPayrollAttachment({
-            firm_id: targetFirm.id, year: derived.year, month: derived.month,
-            kind: "emargement_signee", label: `Pointage ${periode} — ${fileName}`,
-            filename: fileName, mime: fileMime || "application/octet-stream", size: fileBytes.byteLength,
-            sha256: await sha256Hex(fileBytes),
-          });
-          await putBinary(id, new Blob([fileBytes], { type: fileMime || "application/octet-stream" }), fileName);
-        } catch {
-          /* preuve non bloquante : versements déjà saisis */
+        for (const fid of proofFirms) {
+          try {
+            const id = actions.addPayrollAttachment({
+              firm_id: fid, year: derived.year, month: derived.month,
+              kind: "emargement_signee", label: `Pointage ${periode} — ${fileName}`,
+              filename: fileName, mime: fileMime || "application/octet-stream", size: fileBytes.byteLength,
+              sha256: await sha256Hex(fileBytes),
+            });
+            await putBinary(id, new Blob([fileBytes], { type: fileMime || "application/octet-stream" }), fileName);
+          } catch {
+            /* preuve non bloquante : versements déjà saisis */
+          }
         }
       }
-      setDone({ added, reused, skipped, doublons, net });
-      if (doublons > 0) {
+      setDone({
+        perFirm: [...statsOf.entries()].map(([id, v]) => ({ id, name: firmNameOf(id), ...v })),
+        ambiguous: ambiguites,
+        rejetees: rejetees,
+      });
+      if (doublonNames.length > 0 || ambiguites.length > 0 || rejetees.length > 0) {
         setAnomalies((prev) => [
           ...prev,
           ...doublonNames.map((n) => ({
             name: n, kind: "doublon_inter_entites",
             detail: "Même humain, même période exacte, mêmes montants déjà payés ailleurs : ignoré ici (un travail ne se paie pas deux fois).",
+          })),
+          ...ambiguites.map((n) => ({
+            name: n, kind: "ambiguite_entite",
+            detail: "Homonyme dans plusieurs entités : versement rattaché à l'entité par défaut — tranchez dans Salariés si besoin.",
+          })),
+          ...rejetees.map((n) => ({
+            name: n, kind: "net_negatif_bloque",
+            detail: "Net négatif (avance > brut) : décalage de colonne ou erreur de fiche — JAMAIS importé. Vérifiez sur la fiche source puis saisissez à la main.",
           })),
         ]);
       }
@@ -349,12 +482,13 @@ export default function PointageImportDialog(
         <p className="mb-4 text-sm text-muted-foreground">
           Déposez la fiche <b>PDF</b> exportée de Google Sheets (lue directement : colonnes
           ancrées, période détectée) ou un export <b>Excel (XLSX/XLS) / CSV</b>. Analyse
-          en profondeur (vraie entité détectée depuis le document, période exacte →
-          année/mois/quinzaine, sections, Montant − Avance = Reste, non-salarial exclu,
-          verdict jours par section, doublons inter-entités ignorés), aperçu, puis
-          remplissage des versements <b>dans la vraie entité uniquement, ou</b> report
+          en profondeur (période exacte → année/mois/quinzaine, sections, Montant − Avance = Reste,
+          non-salarial exclu, verdict jours par section, doublons inter-entités ignorés),
+          <b>répartition ligne par ligne vers l&apos;entité d&apos;appartenance</b> (note fiche, puis
+          salarié connu — jamais déplacé), aperçu par entité, puis
+          remplissage des versements <b>dans chaque entité, ou</b> report
           ligne à ligne dans « Saisir un versement » + <b>conservation de la preuve</b>
-          (fichier archivé). Réimporter la même fiche ne duplique rien.
+          (fichier archivé dans chaque entité alimentée). Réimporter la même fiche ne duplique rien.
         </p>
 
         <div className="mb-3 grid gap-3 sm:grid-cols-2">
@@ -371,7 +505,7 @@ export default function PointageImportDialog(
           </div>
           <div>
             <label className="mb-1 block text-xs text-muted-foreground">
-              Entité (vraie entité détectée depuis le document — modifiable)
+              Entité par défaut (repli pour les nouveaux salariés — les connus suivent leur entité)
             </label>
             <select value={targetFirmId} onChange={(e) => setTargetFirmId(e.target.value)} disabled={!canEdit || busy}
               className="w-full rounded-md border border-border bg-card px-3 py-2 text-sm">
@@ -390,8 +524,9 @@ export default function PointageImportDialog(
             <div className="mb-3 rounded-md border border-border/60 bg-muted/20 p-2.5 text-xs">
               Vraie entité détectée : <b>{s.firms.find((f) => f.id === detection.firmId)?.name}</b> —{" "}
               confiance <b>{detection.confidence}</b> ({detection.signaux.length} signal(aux)).
-              Seuls les salariés de cette entité seront importés ; les lignes déjà payées
-              ailleurs (même période, mêmes montants) seront ignorées comme doublons.
+              Elle sert de <b>repli pour les nouveaux salariés</b> ; les lignes des salariés
+              déjà connus suivent <b>leur entité d&apos;appartenance</b> (détail par entité ci-dessous).
+              Les lignes déjà payées ailleurs (même période, mêmes montants) seront ignorées comme doublons.
               <ul className="mt-1 space-y-0.5 text-muted-foreground">
                 {detection.signaux.slice(0, 4).map((sig, i) => (<li key={i}>• [{sig.level}] {sig.label}</li>))}
                 {detection.signaux.length > 4 && <li>… +{detection.signaux.length - 4} autre(s)</li>}
@@ -401,7 +536,7 @@ export default function PointageImportDialog(
             <p className="mb-3 rounded-md border border-warning/40 bg-warning/5 p-2.5 text-xs">
               Entité <b>non détectée</b> (aucun signal ou signaux contradictoires
               {detection.signaux.length > 0 && <> : {detection.signaux.slice(0, 2).map((sig) => sig.label).join(" · ")}</>}).
-              Vérifiez le sélecteur : l&apos;import ciblera <b>{targetFirm.name}</b> uniquement.
+              Les lignes connues suivent leur entité ; les nouvelles iront vers <b>{targetFirm.name}</b> (sélecteur).
             </p>
           )
         )}
@@ -410,6 +545,16 @@ export default function PointageImportDialog(
           <>
             <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
               <Badge tone="sage">{tot.count} ouvriers</Badge>
+              {planByFirm.map((g) => (
+                <Badge key={g.id} tone="sage" title={`${g.count} ligne(s) vers ${g.name}`}>
+                  {shortFirmName(g.name)} : {g.count}
+                </Badge>
+              ))}
+              {ambiguousPlans.length > 0 && (
+                <Badge tone="warning" title="Homonymes dans plusieurs entités : repli sur l'entité par défaut, à trancher.">
+                  {ambiguousPlans.length} homonyme(s) à trancher
+                </Badge>
+              )}
               <span className="text-muted-foreground">Brut <b className="num">{mad(tot.brut)}</b></span>
               <span className="text-muted-foreground">Avances <b className="num">{mad(tot.avances)}</b></span>
               <span className="text-muted-foreground">Net <b className="num font-semibold text-primary">{mad(tot.net)}</b></span>
@@ -437,15 +582,25 @@ export default function PointageImportDialog(
             )}
             <div className="max-h-72 overflow-y-auto rounded-md border scrollbar-thin">
               <Table>
-                <thead><tr><Th>Nom</Th><Th>Section</Th><Th className="text-right">Jours</Th><Th className="text-right">Brut</Th><Th className="text-right">Avance</Th><Th className="text-right">Net</Th>{onPrefill && derived && <Th>Formulaire</Th>}</tr></thead>
+                <thead><tr><Th>Nom</Th><Th>Section</Th><Th>Entité</Th><Th className="text-right">Jours</Th><Th className="text-right">Brut</Th><Th className="text-right">Avance</Th><Th className="text-right">Net</Th>{onPrefill && derived && <Th>Formulaire</Th>}</tr></thead>
                 <tbody>
                   {rows.slice(0, 200).map((r, i) => {
                     const v = verdicts[i];
                     const warn = v.verdict !== "ok";
+                    const plan = rowPlans[i];
+                    const pfirm = plan ? s.firms.find((f) => f.id === plan.firmId) : undefined;
+                    const pAmb = plan?.reason === "ambiguite-homonyme";
                     return (
                       <tr key={i}>
                         <Td className="font-medium">{r.name} <span className="text-xs text-muted-foreground">· {r.cat}</span></Td>
                         <Td className="text-xs text-muted-foreground">{r.section}</Td>
+                        <Td className="text-xs" title={plan ? `${reasonLabel(plan)}` : undefined}>
+                          {pfirm ? shortFirmName(pfirm.name) : "—"}
+                          {plan && plan.reason !== "salarie-existant" && plan.reason !== "repli-entite" && (
+                            <span className="text-muted-foreground"> {plan.reason === "note-fiche" ? "• note" : " ⚠"}</span>
+                          )}
+                          {pAmb && <span> ⚠</span>}
+                        </Td>
                         <Td className="num text-right">
                           {r.jours}
                           {warn && (
@@ -454,9 +609,12 @@ export default function PointageImportDialog(
                         </Td>
                         <Td className="num text-right">{mad(r.montantDu)}</Td>
                         <Td className="num text-right">{mad(r.avance)}</Td>
-                        <Td className="num text-right font-semibold">{mad(r.net)}</Td>
+                        <Td className="num text-right font-semibold" title={(r.montantDu > 0 || r.avance > 0) && r.montantDu - r.avance < 0 ? "Net négatif (avance > brut) : ligne BLOQUÉE à la confirmation — vérifiez sur la fiche source." : undefined}>
+                          {mad(r.net)}
+                          {(r.montantDu > 0 || r.avance > 0) && r.montantDu - r.avance < 0 && (<span> ⚠</span>)}
+                        </Td>
                         {onPrefill && derived && (
-                          <Td><Button size="sm" variant="outline" disabled={!canEdit} title={v.verdict === "ok" ? "Reporter cette ligne analysée dans « Saisir un versement »" : `${v.explication} — report possible après vérification sur la fiche.`} onClick={() => prefillRow(r)}>↗</Button></Td>
+                          <Td><Button size="sm" variant="outline" disabled={!canEdit} title={v.verdict === "ok" ? "Reporter cette ligne analysée dans « Saisir un versement »" : `${v.explication} — report possible après vérification sur la fiche.`} onClick={() => prefillRow(r, i)}>↗</Button></Td>
                         )}
                       </tr>
                     );
@@ -476,12 +634,36 @@ export default function PointageImportDialog(
         )}
 
         {done ? (
-          <p className="mt-4 rounded-md border border-border/60 bg-muted/20 p-3 text-sm">
-            Import terminé dans <b>{targetFirm.name}</b> : {done.added} salarié(s) créé(s), {done.reused} réutilisé(s)
-            {done.skipped > 0 && <>, {done.skipped} déjà présent(s) ignoré(s)</>}
-            {done.doublons > 0 && <>, {done.doublons} doublon(s) inter-entités ignoré(s) (déjà payés ailleurs)</>} — net saisi {mad(done.net)}.
-            Preuve archivée dans « Preuves de paie ». Fermez et contrôlez dans Mouvements.
-          </p>
+          <div className="mt-4 rounded-md border border-border/60 bg-muted/20 p-3 text-sm">
+            <p>
+              Import terminé — répartition par entité :
+            </p>
+            <ul className="mt-1 space-y-0.5">
+              {done.perFirm.map((g) => (
+                <li key={g.id}>
+                  • <b>{g.name}</b> : {g.added} créé(s), {g.reused} réutilisé(s)
+                  {g.skipped > 0 && <>, {g.skipped} ignoré(s)</>}
+                  {g.completes > 0 && <>, {g.completes} jour(s) complété(s)</>}
+                  {g.rejetes > 0 && <>, {g.rejetes} rejeté(s) (net négatif)</>}
+                  {g.doublons > 0 && <>, {g.doublons} doublon(s) ailleurs</>} — net {mad(g.net)}.
+                </li>
+              ))}
+              {done.perFirm.length === 0 && <li>Aucun versement (tout était déjà présent).</li>}
+            </ul>
+            {done.ambiguous.length > 0 && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                {done.ambiguous.length} homonyme(s) rattaché(s) au repli — tranchez dans Salariés si besoin : {done.ambiguous.slice(0, 3).join(" ; ")}
+                {done.ambiguous.length > 3 && <>… (+{done.ambiguous.length - 3})</>}.
+              </p>
+            )}
+            {done.rejetees.length > 0 && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                {done.rejetees.length} ligne(s) rejetée(s) (net négatif, jamais importées) : {done.rejetees.slice(0, 3).join(" ; ")}
+                {done.rejetees.length > 3 && <>… (+{done.rejetees.length - 3})</>}. Vérifiez sur la fiche source puis saisissez à la main.
+              </p>
+            )}
+            <p className="mt-1">Preuve archivée dans « Preuves de paie » (chaque entité alimentée). Fermez et contrôlez dans Mouvements.</p>
+          </div>
         ) : (
           <div className="mt-4 flex justify-end gap-2">
             <Button variant="outline" onClick={onClose}>Annuler</Button>

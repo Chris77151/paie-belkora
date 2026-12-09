@@ -14,7 +14,12 @@ describe("pointage-kenitra", () => {
     expect(isNonSalarial("3attach")).toBe(true);
     expect(isNonSalarial("transport zdegh")).toBe(true);
     expect(isNonSalarial("fahim transport")).toBe(true);
+    // Fiche 18-31/10/2026 : caisses et transporteur génériques = charges.
+    expect(isNonSalarial("caisse de karim fitah")).toBe(true);
+    expect(isNonSalarial("caisse de bouchaib ouasmine")).toBe(true);
+    expect(isNonSalarial("bouazza transport")).toBe(true);
     expect(isNonSalarial("RACHID CHALH")).toBe(false);
+    expect(isNonSalarial("bouchaib ouasmine")).toBe(false);
   });
 
   it("normalise des lignes objets (montant-avance=reste contrôlé)", () => {

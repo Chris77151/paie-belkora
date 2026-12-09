@@ -159,7 +159,7 @@ export default function Layout() {
     <Select
       value={firm.id}
       onChange={(ev) => actions.setCurrentFirm(ev.target.value)}
-      className="w-full sm:w-56 sm:max-w-[60vw]"
+      className="w-full max-w-full sm:w-56 sm:max-w-[60vw]"
       aria-label={t("header.firm")}
     >
       {s.firms.map((f) => (
@@ -171,7 +171,7 @@ export default function Layout() {
   );
 
   return (
-    <div className="min-h-screen flex bg-background">
+    <div className="flex min-h-screen min-w-0 overflow-x-clip bg-background">
       {/* Sidebar (desktop) */}
       <aside className="hidden md:flex w-64 shrink-0 flex-col border-r bg-card">
         <div className="flex items-center px-5 h-16 border-b">{brand}</div>
@@ -336,7 +336,7 @@ function GlobalSearch() {
   }
 
   return (
-    <div ref={box} className="relative w-[clamp(180px,32vw,360px)]">
+    <div ref={box} className="relative min-w-0 flex-1 max-w-[360px] basis-[160px]">
       <SearchIcon size={17} className="absolute left-3 top-1/2 -translate-y-1/2" />
       <input
         value={q}

@@ -244,6 +244,15 @@ export interface Payslip {
   input: PayslipInput;
   /** Résultat figé à la validation (null tant que non calculé). */
   result?: PayrollResult | null;
+  /**
+   * Congés FIGÉS à la validation (snapshot acquis / pris / solde + source).
+   * Sans snapshot (bulletins créés avant cette version) → le bulletin
+   * recalcule en direct à l'affichage (repli, signalé « recalculé »).
+   */
+  leave_acquired?: number;
+  leave_taken?: number;
+  leave_balance?: number;
+  leave_source?: "app" | "odoo";
 }
 
 export interface Leave {
@@ -444,6 +453,13 @@ export interface Attachment {
   size: number;
   /** Empreinte SHA-256 (hex) du contenu — intégrité et non-répudiation. */
   sha256: string;
+  /**
+   * Copie embarquée du fichier (`data:<mime>;base64,…`), renseignée au dépôt pour les
+   * fichiers ≤ 2,5 Mo. Elle voyage avec la fiche (donc synchronisée entre postes) et
+   * permet d'extraire la pièce TELLE QUELLE depuis n'importe quel poste, sans verrou.
+   * Au-delà, seul le binaire local / cloud Storage est utilisé (fiche de traçabilité sinon).
+   */
+  dataUrl?: string;
   /** Date portée par la pièce elle-même (ISO « AAAA-MM-JJ »), si connue. */
   issued_on?: string;
   /** Date d'expiration (ISO) — aptitude médicale, titre de séjour, assurance. */

@@ -91,6 +91,7 @@ export function seed(): AppState {
     phone: "+212 5 24 11 11 11",
     email: "contact@pepinierebelkora.com",
     regime: "SMAG",
+    logo_path: "/logo-belkora.png",
     city: "Marrakech",
     address: "Douar Tnine, Ourika",
     signatory_name: "Ahmed BELKORA",

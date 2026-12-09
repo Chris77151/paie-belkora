@@ -170,13 +170,23 @@ export default function Settings() {
     setPin1(""); setPin2(""); setPinMsg({ ok: true, text: "Code supprimé." });
   }
 
-  // Congés du bulletin — source (décompte app / Odoo) + import des soldes Odoo.
-  const leaveSource = draft.payslip_leave_source ?? "app";
-  function setLeaveSource(src: "app" | "odoo") {
-    const next: Firm = { ...draft, payslip_leave_source: src };
+  // Congés du bulletin — BONNE PRATIQUE : source LOI (décompte app, art. 231-232).
+  // L'import Odoo reste disponible à titre CONSULTATIF (comparaison), mais ne pilote plus le bulletin.
+  // Migration auto : toute société encore sur « odoo » repasse à « app » à l'ouverture des Paramètres.
+  const leaveSource = "app" as const;
+  function setLeaveSource(_src: "app" | "odoo") {
+    const next: Firm = { ...draft, payslip_leave_source: "app" };
     setDraft(next);
     actions.upsertFirm(next);
   }
+  useEffect(() => {
+    if ((draft.payslip_leave_source ?? "app") !== "app" || (firm.payslip_leave_source ?? "app") !== "app") {
+      const next: Firm = { ...draft, payslip_leave_source: "app" };
+      setDraft(next);
+      actions.upsertFirm(next);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firm.id]);
   const [leaveBusy, setLeaveBusy] = useState(false);
   const [leaveMsg, setLeaveMsg] = useState<{ ok: boolean; text: string } | null>(null);
   async function importOdooLeaves() {
@@ -510,17 +520,14 @@ export default function Settings() {
         </CardHeader>
         <CardContent>
           <p className="mb-3 text-sm text-muted-foreground">
-            Choisissez la <b>source des congés</b> affichée (en synthèse acquis / pris / solde) sur les bulletins.
-            Repli automatique sur le décompte de l'application si un salarié n'a pas de solde Odoo.
+            Source des congés : <b>la loi — décompte de l'application (art. 231-232)</b>, automatiquement
+            actualisé chaque mois. L'import Odoo ci-dessous reste <b>consultatif</b> (comparaison) et ne
+            pilote plus le bulletin (bonne pratique MD).
           </p>
           <div className="flex flex-wrap gap-4 text-sm">
             <label className="flex items-center gap-2">
               <input type="radio" name="leaveSrc" checked={leaveSource === "app"} onChange={() => setLeaveSource("app")} />
-              Décompte de l'application <span className="text-muted-foreground">(art. 231-232)</span>
-            </label>
-            <label className="flex items-center gap-2">
-              <input type="radio" name="leaveSrc" checked={leaveSource === "odoo"} onChange={() => setLeaveSource("odoo")} />
-              Soldes importés d'Odoo
+              Décompte de l'application <span className="text-muted-foreground">(art. 231-232) — source officielle</span>
             </label>
           </div>
           <div className="mt-4 flex flex-wrap items-center gap-2">

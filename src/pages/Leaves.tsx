@@ -92,7 +92,8 @@ export default function Leaves() {
 
   // Source des soldes affichés : décompte de l'app OU soldes importés d'Odoo (réglage société,
   // le même que le bulletin). Repli automatique sur l'app pour un salarié sans solde Odoo.
-  const leaveSource = firm.payslip_leave_source ?? "app";
+  // Bonne pratique (MD) : source LOI (art. 231-232). Odoo = consultatif uniquement.
+  const leaveSource = "app" as const;
   const soldes = useMemo(
     () =>
       employees
@@ -208,11 +209,7 @@ export default function Leaves() {
           <CardTitle>
             <span className="inline-flex flex-wrap items-center gap-2">
               {t("lv.balances")}
-              {leaveSource === "odoo" ? (
-                <Badge tone="primary">{t("lv.src.odoo")}{odooCount > 0 ? ` · ${odooCount}` : ""}</Badge>
-              ) : (
-                <Badge tone="muted">{t("lv.src.app")}</Badge>
-              )}
+              <Badge tone="muted">{t("lv.src.app")}</Badge>
             </span>
           </CardTitle>
         </CardHeader>
@@ -254,14 +251,7 @@ export default function Leaves() {
             </tbody>
           </Table>
           <p className="mt-3 text-xs text-muted-foreground">
-            {leaveSource === "odoo" ? (
-              <>
-                {t("lv.src.odooNote")}
-                {lastOdooFetch ? ` (${dateFr(lastOdooFetch)})` : ""}
-              </>
-            ) : (
-              t("lv.acquisitionNote")
-            )}
+            {t("lv.acquisitionNote")}
           </p>
         </CardContent>
       </Card>

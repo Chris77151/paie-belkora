@@ -195,6 +195,9 @@ export function mapPdfPagesToPointage(pages: PdfPage[]): PointagePdfResult {
   let totauxFiche: PointagePdfResult["totauxFiche"];
   let section = "OUVRIERS";
   const anchors = findAnchors(pages);
+  // Totaux sur la ligne SUIVANT « TOTAL GENERAL » (fiches 18-31/10/2026 :
+  // « TOTAL GENERAL » puis « 79 64 830,00 45 400,00 19 430,00 »).
+  let expectTotaux = false;
 
   /** Ligne candidate à l'appariement (nom et montants parfois sur 2 bandes). */
   interface CandRow {
@@ -220,15 +223,25 @@ export function mapPdfPagesToPointage(pages: PdfPage[]): PointagePdfResult {
       pendAmt = null;
     }
   };
-  /** Émet une ligne ouvrier (contrôle d'équation, jamais de correction). */
+  /** Émet une ligne ouvrier (contrôle d'équation + redressement du décalage). */
   const emitVals = (
     name: string, cat: string, sec: string,
     vals: Partial<Record<keyof Anchors, number>>,
     ): void => {
-    const montant = vals.montant ?? 0;
-    const avance = vals.avances ?? 0;
+    let montant = vals.montant ?? 0;
+    let avance = vals.avances ?? 0;
     const reste = vals.reste ?? 0;
     const jours = vals.tot ?? 0;
+    if (avance > montant && montant > 0 && (vals.bonus ?? 0) === 0 && reste === montant) {
+      // Décalage d'une colonne PROUVÉ sur la fiche 18-31/10/2026 (Aziz chlima :
+      // Bonus 180 lu comme Montant, Montant 1 500 lu comme Avances) : le taux
+      // implicite tranche (180/13,4 = 13 DH/j impossible, 1500/13,4 = 112 DH/j
+      // plausible) — le vrai Montant est en Avances, avance réelle 0. L'équation
+      // reste contrôlée ci-dessous (1500 − 0 ≠ 180 : fiche incohérente, signalée).
+      anomalies.push({ name, kind: "montant_incoherent", detail: `Avance ${avance} > Montant ${montant} (Bonus vide, Reste = Montant) : décalage de colonne — Montant repris à ${avance}, avance à 0, à vérifier sur la fiche.` });
+      montant = avance;
+      avance = 0;
+    }
     if (jours === 0 && montant > 0) {
       // TOT illisible (bande coupée…) : on garde la ligne SANS deviner les
       // jours — le silence vaudrait validation d'un 0 faux.
@@ -279,11 +292,44 @@ export function mapPdfPagesToPointage(pages: PdfPage[]): PointagePdfResult {
         section = text.replace(/\s+\d[\d\s.,]*$/, "").trim() || text;
         continue;
       }
-      // Notes (« … payée par … ») : informatif.
-      if (/pay[ée]e?\s+par/i.test(text) && !/^\d/.test(text)) {
+      // Notes (« … payée par … », ex. « 1500 aziz chlima payée par mya par
+      // vireme », fiche 18-31/10/2026) : informatif ET pilotage par entité —
+      // une ligne ouvrier ne contient jamais « payée par », le chiffre de tête
+      // (1500) n'est donc pas une signature de ligne de paie.
+      if (/pay[ée]e?\s+par/i.test(text)) {
         notes.push(text);
         flushPendings();
         continue;
+      }
+      // Totaux différés : la ligne SUIVANT « TOTAL GENERAL » porte les chiffres
+      // (fiche 18-31/10/2026 : « TOTAL GENERAL » puis « 79 64 830,00 45 400,00 … »).
+      // Affectation ANCRÉE (jamais positionnelle : l'ordre des mots en x peut
+      // varier selon la mise en page — un last3 aveugle inversait avances/net).
+      if (expectTotaux) {
+        const mapped = row.words.filter((w) => isNum(w.str)).map((w) => ({ w, k: nearest(w.x, ["montant", "avances", "reste"]) }));
+        const pick = (k: "montant" | "avances" | "reste"): number => {
+          const hit = mapped.find((n) => n.k === k);
+          return hit ? parseFrNumber(hit.w.str) : 0;
+        };
+        const b = pick("montant"), a = pick("avances"), n = pick("reste");
+        if (b > 0 || a > 0 || n > 0) {
+          totauxFiche = { brut: b, avances: a, net: n };
+          expectTotaux = false;
+          flushPendings();
+          continue;
+        }
+        const nums = row.words.filter((w) => isNumericToken(w.str)).map((w) => parseFrNumber(w.str));
+        if (nums.length >= 3) {
+          const last3 = nums.slice(-3);
+          totauxFiche = { brut: last3[0], avances: last3[1], net: last3[2] };
+          expectTotaux = false;
+          flushPendings();
+          continue;
+        }
+        // Ligne sans mot (débris « €- », pages vides) : on attend la suivante.
+        // Une ligne avec de vrais mots met fin à l'attente (traitement normal).
+        if (!/[a-zA-Z\u00C0-\u024F]{2,}/.test(text)) continue;
+        expectTotaux = false;
       }
       // En-têtes, totaux généraux, mentions : jamais des ouvriers.
       if (/TOTAL GENERAL/i.test(text)) {
@@ -292,17 +338,25 @@ export function mapPdfPagesToPointage(pages: PdfPage[]): PointagePdfResult {
           const hit = nums.find((n) => n.k === k);
           return hit ? parseFrNumber(hit.w.str) : 0;
         };
-        totauxFiche = { brut: val("montant"), avances: val("avances"), net: val("reste") };
+        const b = val("montant"), a = val("avances"), n = val("reste");
+        if (b > 0 || a > 0 || n > 0) {
+          totauxFiche = { brut: b, avances: a, net: n };
+        } else {
+          expectTotaux = true;
+        }
         flushPendings();
         continue;
       }
-      if (/nom ouvriers|code paie|nbre h|date quinzaine|conge|fiche d'émargement|paiement en|pour acquit|salaire <=|document confidentiel|chaque salarié/i.test(text)) {
+      if (/nom ouvriers|code paie|nbre h|date quinzaine|conge|traveaux|travaux|plateaux|irrigation|\btache\b|fiche d'émargement|paiement en|pour acquit|salaire <=|document confidentiel|chaque salarié/i.test(text)) {
         flushPendings();
         continue;
       }
+      // Mention de taux isolée (« 170/150 ») : jamais un ouvrier.
+      if (/^\d[\d\s]*\/\d/.test(text.trim())) continue;
       // Débris d'en-tête multi-lignes (« TOT Jrs Heures Bonus/ », « travaillés sup
-      // Malus », « 1ère semaine 2ème semaine ») : silence, sans perturber l'appariement.
-      if (/semaine/i.test(text) || /^(tot|travaill|heures|sup|bonus|malus|jrs)\b/i.test(text)) continue;
+      // Malus », « 1ère semaine 2ème semaine », « Montant Avances Reste à payer ») :
+      // silence, sans perturber l'appariement.
+      if (/semaine/i.test(text) || /^(tot|travaill|heures|sup|bonus|malus|jrs|montant|avances|reste)\b/i.test(text)) continue;
 
       // Nom = mots de tête non numériques (un nom peut contenir un chiffre :
       // « 3attach »), jusqu'au code H/F ou au premier token purement numérique.
@@ -458,7 +512,7 @@ export function mapPdfPagesToPointage(pages: PdfPage[]): PointagePdfResult {
     if (Math.abs(sb - totauxFiche.brut) > 1 || Math.abs(sa - totauxFiche.avances) > 1 || Math.abs(sn - totauxFiche.net) > 1) {
       anomalies.push({
         name: "TOTAL GENERAL", kind: "total_fiche_ecart",
-        detail: `Écart lignes ↔ fiche : lignes ${sb} / ${sa} / ${sn} contre fiche ${totauxFiche.brut} / ${totauxFiche.avances} / ${totauxFiche.net} (non-salarial exclu et lignes soldées expliquent un écart légitime).`,
+        detail: `Écart lignes ↔ fiche [brut / avances / net] : lignes ${sb} / ${sa} / ${sn} contre fiche ${totauxFiche.brut} / ${totauxFiche.avances} / ${totauxFiche.net} (non-salarial exclu et lignes soldées expliquent un écart légitime ; si avances/net semblent inversés, la fiche les a placés hors colonnes — la lecture suit la géométrie, jamais l'ordre).`,
       });
     }
   }

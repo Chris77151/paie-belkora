@@ -26,10 +26,17 @@ function ageAt(birthDate: string | undefined, at: Date): number | null {
   return (at.getTime() - new Date(birthDate).getTime()) / (365.25 * 8.64e7);
 }
 
-/** Congés payés ACQUIS (jours ouvrables) d'un salarié, arrêtés à la date `at`. PURE. */
+/**
+ * Congés payés ACQUIS (jours ouvrables) d'un salarié, arrêtés à la date `at`. PURE.
+ * Droit marocain art. 231 : 1,5 j par MOIS DE SERVICE accompli (2 j si <18 ans).
+ * Un mois n'est acquis qu'une fois accompli → `floor(mois continus)`. Sans plancher,
+ * le solde dérivait au jour le jour (23,50 → 23,55 → …) et semblait « jamais actualisé »
+ * d'un mois à l'autre ; avec plancher, +1,5 j net à chaque mois anniversaire.
+ */
 export function acquiredLeaveDays(emp: Employee, at: Date): number {
   const p = getParams(at.getFullYear());
-  const months = Math.max(0, (at.getTime() - new Date(emp.hire_date).getTime()) / (30.4375 * 8.64e7));
+  const monthsCont = Math.max(0, (at.getTime() - new Date(emp.hire_date).getTime()) / (30.4375 * 8.64e7));
+  const months = Math.floor(monthsCont);
   const age = ageAt(emp.birth_date, at);
   const isMinor = age !== null && age < 18;
   const baseMonthly = isMinor ? p.paidLeaveMinorPerMonth : p.paidLeavePerMonth;
@@ -44,12 +51,17 @@ export function acquiredLeaveDays(emp: Employee, at: Date): number {
 
 /**
  * Solde de congés payés d'un salarié (acquis / pris / solde), arrêté à la date `at`.
- * `leaves` = tous les congés connus (filtrés ici sur ce salarié et le type « congé payé »). PURE.
+ * `leaves` = tous les congés connus. Seuls les congés payés COMMENCÉS au plus tard
+ * à `at` comptent dans `pris` (comparaison ISO YYYY-MM-DD inclusive) : un congé
+ * futur ne doit jamais réduire le solde d'un bulletin passé — c'était le défaut
+ * « 23,5 affiché sur plusieurs mois » (pris global, non arrêté à fin de période).
+ * PURE.
  */
 export function leaveBalance(emp: Employee, leaves: Leave[], at: Date): LeaveBalance {
   const acquired = acquiredLeaveDays(emp, at);
+  const atISO = `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
   const taken = leaves
-    .filter((l) => l.employee_id === emp.id && l.type === "conge_paye")
+    .filter((l) => l.employee_id === emp.id && l.type === "conge_paye" && l.start_date <= atISO)
     .reduce((a, l) => a + l.days, 0);
   return { acquired, taken, balance: acquired - taken };
 }
