@@ -29,6 +29,8 @@ export interface SettlementRow {
   matricule: string;
   name: string;
   cnss?: string;
+  /** Nombre de jours travaillés du mois (PayslipInput.days_worked, figé à la validation). */
+  days: number;
   /** RIB (utile pour un règlement par virement). */
   bankRib?: string;
   /** Net à payer du bulletin (avant retenue d'avance). */
@@ -49,6 +51,7 @@ export interface SettlementModeTotal {
   label: string;
   account: string;
   count: number;
+  days: number;
   net: number;
   advances: number;
   netToPay: number;
@@ -61,7 +64,7 @@ export interface SettlementReport {
   rows: SettlementRow[];
   /** Solde par mode de règlement (uniquement les modes réellement utilisés). */
   byMode: SettlementModeTotal[];
-  total: { count: number; net: number; advances: number; netToPay: number };
+  total: { count: number; days: number; net: number; advances: number; netToPay: number };
 }
 
 /** Clé de tri d'une ligne : matricule numérique si possible, sinon nom. */
@@ -107,6 +110,7 @@ export function buildSettlementReport(s: AppState, firm: Firm, year: number, mon
       matricule: e?.matricule ?? "",
       name: e ? `${e.first_name} ${e.last_name}` : "(salarié supprimé)",
       cnss: e?.cnss_number,
+      days: Math.max(0, sl.input.days_worked ?? 0),
       bankRib: e?.bank_rib,
       net,
       advances,
@@ -124,6 +128,7 @@ export function buildSettlementReport(s: AppState, firm: Firm, year: number, mon
       label: paymentModeLabel(mode),
       account: settlementAccount(mode),
       count: rs.length,
+      days: rs.reduce((a, r) => a + r.days, 0),
       net: round2(rs.reduce((a, r) => a + r.net, 0)),
       advances: round2(rs.reduce((a, r) => a + r.advances, 0)),
       netToPay: round2(rs.reduce((a, r) => a + r.netToPay, 0)),
@@ -132,6 +137,7 @@ export function buildSettlementReport(s: AppState, firm: Firm, year: number, mon
 
   const total = {
     count: rows.length,
+    days: rows.reduce((a, r) => a + r.days, 0),
     net: round2(rows.reduce((a, r) => a + r.net, 0)),
     advances: round2(rows.reduce((a, r) => a + r.advances, 0)),
     netToPay: round2(rows.reduce((a, r) => a + r.netToPay, 0)),

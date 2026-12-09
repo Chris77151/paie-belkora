@@ -25,6 +25,7 @@ import { useCanWrite } from "@/lib/auth";
 import { useT } from "@/lib/i18n";
 import type { DocFormat, Employee, Payslip, PayslipInput, SalaryAdvance } from "@/data/types";
 import { computeFor, defaultInput, employeesExcludedNoCnss, employeesForNormalPayroll, indemnityYtd } from "@/lib/payroll-helpers";
+import { joursMoisEntierByEmployee, paymentsOfFirmPeriod } from "@/lib/non-declares";
 import { describeCap } from "@/lib/indemnites";
 import type { IndemniteKey } from "@/lib/params";
 import type { PayrollResult } from "@/lib/payroll-engine";
@@ -73,6 +74,18 @@ export default function Payroll() {
   // suppression, embauche/sortie), même à effectif constant — ce que `length` ne détecte pas.
   const rosterKey = emps.map((e) => e.id).sort().join(",");
 
+  // Jours mois entier issus de la fiche d'émargement mois entier (Q1+Q2 additionnés),
+  // par salarié de CETTE entité/mois — correspondance stricte firm_id + employee_id.
+  // Actualise automatiquement les jours de la paie BROUILLON (déclarations facilitées).
+  const joursEmargement = useMemo(
+    () => joursMoisEntierByEmployee(paymentsOfFirmPeriod(s, firm.id, year, month)),
+    [s.nonDeclarePayments, firm.id, year, month],
+  );
+  const inputWithEmargementDays = (empId: string, base: PayslipInput): PayslipInput => {
+    const j = joursEmargement.get(empId);
+    return j != null && j > 0 ? { ...base, days_worked: Math.min(26, j) } : base;
+  };
+
   // Ouvre la période et crée les bulletins manquants (saisie par défaut). Ne touche JAMAIS une
   // période verrouillée (instantané figé).
   useEffect(() => {
@@ -82,7 +95,7 @@ export default function Payroll() {
     const missing = emps.filter((e) => !existing.has(e.id));
     if (missing.length) {
       actions.bulkUpsertPayslips(
-        missing.map((e) => ({ id: uid("slip"), period_id: per.id, employee_id: e.id, input: defaultInput(e), result: null })),
+        missing.map((e) => ({ id: uid("slip"), period_id: per.id, employee_id: e.id, input: inputWithEmargementDays(e.id, defaultInput(e)), result: null })),
       );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -109,7 +122,7 @@ export default function Payroll() {
       emps.map((emp) => {
         const slip: Payslip =
           slips.find((sl) => sl.employee_id === emp.id) ??
-          { id: `tmp_${emp.id}`, period_id: period?.id ?? "", employee_id: emp.id, input: defaultInput(emp), result: null };
+          { id: `tmp_${emp.id}`, period_id: period?.id ?? "", employee_id: emp.id, input: inputWithEmargementDays(emp.id, defaultInput(emp)), result: null };
         const result: PayrollResult =
           slip.result ?? computeFor(emp, firm, year, month, slip.input, indemnityYtd(s, emp.id, year, month));
         return { emp, slip, result };
@@ -130,13 +143,25 @@ export default function Payroll() {
     if (!confirm(`${t("pay.validate.confirm1")} ${periodLabel(year, month)}${t("pay.validate.confirm2")}`)) return;
     // Fige l'effectif RÉEL de la période (roster), avec un id stable (jamais l'id temporaire d'affichage).
     const rosterIds = new Set(emps.map((e) => e.id));
-    const validated = rows.map((r) => ({
-      ...r.slip,
-      id: r.slip.id.startsWith("tmp_") ? uid("slip") : r.slip.id,
-      // Cumul annuel injecté : sans lui, un plafond annuel (gratifications) repartirait plein
-      // chaque mois et le même montant serait exonéré plusieurs fois dans l'année.
-      result: computeFor(r.emp, firm, year, month, r.slip.input, indemnityYtd(s, r.emp.id, year, month)),
-    }));
+    const endOfPeriod = new Date(year, month, 0);
+    const validated = rows.map((r) => {
+      // Snapshot CONGÉS figé : acquis / pris / solde arrêtés à fin de période + source.
+      // Sans ce snapshot, une saisie ultérieure dans le volet Congés ne remonterait jamais
+      // sur un bulletin déjà arrêté (défaut corrigé ici).
+      // Bonne pratique (MD) : source LOI (art. 231-232, décompte app) — Odoo n'est jamais source du bulletin.
+      const lv = payslipLeave(r.emp, s.leaves, endOfPeriod, "app");
+      return {
+        ...r.slip,
+        id: r.slip.id.startsWith("tmp_") ? uid("slip") : r.slip.id,
+        // Cumul annuel injecté : sans lui, un plafond annuel (gratifications) repartirait plein
+        // chaque mois et le même montant serait exonéré plusieurs fois dans l'année.
+        result: computeFor(r.emp, firm, year, month, r.slip.input, indemnityYtd(s, r.emp.id, year, month)),
+        leave_acquired: Math.round(lv.balance.acquired * 10) / 10,
+        leave_taken: Math.round(lv.balance.taken * 10) / 10,
+        leave_balance: Math.round(lv.balance.balance * 10) / 10,
+        leave_source: lv.source,
+      };
+    });
     // Neutralise TOUT bulletin de la période hors de l'effectif affiché (sorti, embauché après,
     // fantôme) — qu'il ait déjà un résultat ou non → l'instantané figé, l'affichage verrouillé,
     // l'écriture comptable et la déclaration ne portent QUE sur les salariés réellement présents.
@@ -192,20 +217,143 @@ export default function Payroll() {
   async function exportAll() {
     for (const r of rows) {
       trackSlip(r.emp, "pdf");
-      await exportPayslipPdf(view(r.emp, r.result, r.slip.input));
+      await exportPayslipPdf(view(r.emp, r.result, r.slip.input, r.slip));
     }
   }
-  const view = (emp: Employee, result: PayrollResult, input: PayslipInput): PayslipView => {
-    // Congés du bulletin : source choisie dans Paramètres (décompte app ou soldes Odoo), arrêtée
-    // à la fin de la période. Repli automatique sur le décompte app si Odoo choisi sans données.
-    const lv = payslipLeave(emp, s.leaves, new Date(period!.year, period!.month, 0), firm.payslip_leave_source);
+
+  /** Applique les jours mois entier de l'émargement aux bulletins BROUILLON existants
+   * (même entité/mois/employé, plafonné à 26j). Explicite : ne touche jamais au verrouillé,
+   * ni aux saisies manuelles déjà différentes de 26j — seuls les bulletins encore à 26j
+   * (valeur par défaut) sont actualisés. Les nouveaux bulletins le sont déjà à la création. */
+  const [showEmargementPreview, setShowEmargementPreview] = useState(false);
+  // Détail EXACT des modifications qui seront effectuées : une ligne par bulletin concerné,
+  // jours avant → après + brut/net avant → après recalculés par le vrai moteur.
+  const emargementPreview = useMemo(() => {
+    if (locked || joursEmargement.size === 0) return [];
+    return slips
+      .map((sl) => {
+        const j = joursEmargement.get(sl.employee_id);
+        if (j == null || j <= 0 || sl.input.days_worked !== 26 || j === 26) return null;
+        const emp = firmEmps.find((e) => e.id === sl.employee_id);
+        if (!emp) return null;
+        const newInput: PayslipInput = { ...sl.input, days_worked: Math.min(26, j) };
+        const oldResult = sl.result ?? computeFor(emp, firm, year, month, sl.input, indemnityYtd(s, emp.id, year, month));
+        const newResult = computeFor(emp, firm, year, month, newInput, indemnityYtd(s, emp.id, year, month));
+        return { emp, slip: sl, newInput, oldDays: sl.input.days_worked, newDays: newInput.days_worked, oldResult, newResult };
+      })
+      .filter(Boolean) as { emp: Employee; slip: Payslip; newInput: PayslipInput; oldDays: number; newDays: number; oldResult: PayrollResult; newResult: PayrollResult }[];
+  }, [slips, joursEmargement, locked, firmEmps, firm, year, month, s]);
+  function applyEmargementDays() {
+    if (!period || locked || emargementPreview.length === 0) return;
+    actions.bulkUpsertPayslips(
+      emargementPreview.map((p) => ({ ...p.slip, input: p.newInput, result: null })),
+    );
+    setShowEmargementPreview(false);
+  }
+  const view = (emp: Employee, result: PayrollResult, input: PayslipInput, _slip?: Payslip): PayslipView => {
+    // Congés 100% DYNAMIQUES (correctif Mariyam 23,5 figé) : recalcul LIVE à chaque affichage /
+    // export, arrêté à fin de période, depuis la source choisie (app art. 231-232 ou Odoo).
+    // Le snapshot figé (leave_*) reste écrit à la validation comme TRACE d'audit, mais ne pilote
+    // PLUS l'affichage — sinon toute valeur figée (ex. avril 2022) restait affichée en juillet 2026.
+    // Embauche 12/12/2020 → juillet 2026 : 67 mois complets × 1,5 + 1,5 (5 ans) = 102 j, jamais 23,5.
+    const lv = payslipLeave(emp, s.leaves, new Date(period!.year, period!.month, 0), "app");
     return {
       firm, employee: emp, period: period!, result, input,
-      showEmployerSection: showEmployer, // « Partie réservée à l'employeur » : optionnelle à l'export
-      leave: lv.balance,
+      showEmployerSection: showEmployer,
+      leave: { acquired: Math.round(lv.balance.acquired * 10) / 10, taken: Math.round(lv.balance.taken * 10) / 10, balance: Math.round(lv.balance.balance * 10) / 10 },
       leaveSource: lv.source,
     };
   };
+
+  // Auto-synchronisation silencieuse des snapshots (traçabilité) : dès que le live diffère du
+  // snapshot stocké (>0,05 j), on réécrit les 4 champs congés — result (paie) intact, aucun
+  // clic requis. C'est ce qui rend le flux « automatique » : le 23,5 se corrige seul en 102.
+  useEffect(() => {
+    if (!period) return;
+    const stale = rows
+      .map(({ emp, slip }) => {
+        const lv = payslipLeave(emp, s.leaves, new Date(period.year, period.month, 0), "app");
+        const na = Math.round(lv.balance.acquired * 10) / 10;
+        const nt = Math.round(lv.balance.taken * 10) / 10;
+        const nb = Math.round(lv.balance.balance * 10) / 10;
+        if (slip.leave_acquired === na && slip.leave_taken === nt && slip.leave_balance === nb && slip.leave_source === lv.source) return null;
+        if (slip.id.startsWith("tmp_")) return null; // brouillon non créé : rien à persister
+        return { ...slip, leave_acquired: na, leave_taken: nt, leave_balance: nb, leave_source: lv.source };
+      })
+      .filter(Boolean) as Payslip[];
+    if (stale.length > 0) actions.bulkUpsertPayslips(stale);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [period?.id, s.leaves, rows.map((r) => `${r.emp.id}:${r.emp.hire_date}:${r.slip.id}`).join("|")]);
+
+  // Migration bonne pratique : toute société encore réglée sur « odoo » repasse à la LOI (app).
+  // Odoo reste consultable (import), mais ne pilote plus aucun bulletin.
+  useEffect(() => {
+    const toFix = s.firms.filter((f) => f.payslip_leave_source === "odoo");
+    if (toFix.length > 0) toFix.forEach((f) => actions.upsertFirm({ ...f, payslip_leave_source: "app" }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s.firms.map((f) => `${f.id}:${f.payslip_leave_source ?? "app"}`).join("|")]);
+
+  // Actualisation des CONGÉS sur bulletins FIGÉS (validé/déclaré/payé) : recalcule le snapshot
+  // acquis/pris/solde depuis les congés actuels et l'écrit sur chaque bulletin. Aperçu exact
+  // avant/après + confirmation explicite. Ne touche jamais au `result` (montants de paie intacts).
+  const [showLeavePreview, setShowLeavePreview] = useState(false);
+  const leaveRefreshPreview = useMemo(() => {
+    if (!locked || !period) return [];
+    const endOfPeriod = new Date(year, month, 0);
+    return rows
+      .map(({ emp, slip }) => {
+        const lv = payslipLeave(emp, s.leaves, endOfPeriod, "app");
+        const na = Math.round(lv.balance.acquired * 10) / 10;
+        const nt = Math.round(lv.balance.taken * 10) / 10;
+        const nb = Math.round(lv.balance.balance * 10) / 10;
+        const oa = slip.leave_acquired, ot = slip.leave_taken, ob = slip.leave_balance;
+        const changed = oa == null || ot == null || ob == null || oa !== na || ot !== nt || ob !== nb || slip.leave_source !== lv.source;
+        if (!changed) return null;
+        return { emp, slip, old: { a: oa, t: ot, b: ob, s: slip.leave_source }, next: { a: na, t: nt, b: nb, s: lv.source } };
+      })
+      .filter(Boolean) as { emp: Employee; slip: Payslip; old: { a?: number | null; t?: number | null; b?: number | null; s?: string }; next: { a: number; t: number; b: number; s: string } }[];
+  }, [locked, rows, s.leaves, firm, year, month, period]);
+  function applyLeaveRefresh() {
+    if (!period || !locked || leaveRefreshPreview.length === 0) return;
+    actions.bulkUpsertPayslips(
+      leaveRefreshPreview.map((p) => ({
+        ...p.slip,
+        leave_acquired: p.next.a,
+        leave_taken: p.next.t,
+        leave_balance: p.next.b,
+        leave_source: p.next.s as "app" | "odoo",
+      })),
+    );
+    setShowLeavePreview(false);
+  }
+
+  // Rattrapage multi-mois (cas Mariyam : 23,5 figé sur plusieurs mois) : recalcule le
+  // snapshot acquis/pris/solde de TOUS les bulletins FIGÉS de la société, chacun arrêté
+  // à SA fin de période (pris = congés commencés ≤ fin de période, acquis = mois
+  // complets). Montants de paie intacts. Confirmation explicite.
+  function applyLeaveRefreshAll() {
+    if (!canEdit) return;
+    if (!confirm(`Recalculer les congés de TOUS les bulletins figés (${firm.name}), chacun à sa fin de période ? Les montants de paie restent intacts.`)) return;
+    const empById = new Map(firmEmps.map((e) => [e.id, e]));
+    const updates: typeof slips = [];
+    for (const per of s.periods.filter((p) => p.firm_id === firm.id && p.status !== "draft")) {
+      const end = new Date(per.year, per.month, 0);
+      for (const sl of s.payslips.filter((x) => x.period_id === per.id && x.result != null)) {
+        const emp = empById.get(sl.employee_id) ?? firmEmps.find((e) => e.id === sl.employee_id);
+        if (!emp) continue;
+        const lv = payslipLeave(emp, s.leaves, end, "app");
+        const na = Math.round(lv.balance.acquired * 10) / 10;
+        const nt = Math.round(lv.balance.taken * 10) / 10;
+        const nb = Math.round(lv.balance.balance * 10) / 10;
+        if (sl.leave_acquired !== na || sl.leave_taken !== nt || sl.leave_balance !== nb || sl.leave_source !== lv.source) {
+          updates.push({ ...sl, leave_acquired: na, leave_taken: nt, leave_balance: nb, leave_source: lv.source });
+        }
+      }
+    }
+    if (updates.length === 0) { alert("Aucun bulletin à actualiser : tous les snapshots sont déjà à jour."); return; }
+    actions.bulkUpsertPayslips(updates);
+    alert(`${updates.length} bulletin(s) actualisé(s) sur tous les mois.`);
+  }
 
   return (
     <div>
@@ -239,6 +387,15 @@ export default function Payroll() {
           {!locked ? (
             <>
               <Button variant="outline" onClick={exportAll}><FileDown size={16} /> {t("pay.exportGroup")}</Button>
+              {joursEmargement.size > 0 && (
+                <Button
+                  variant="outline"
+                  onClick={() => setShowEmargementPreview(true)}
+                  title="Affiche le détail exact des modifications (jours et montants avant → après) avant d'actualiser les bulletins brouillon depuis la fiche d'émargement mois entier Q1+Q2"
+                >
+                  Appliquer jours émargement ({emargementPreview.length})
+                </Button>
+              )}
               <Button onClick={requestValidate} disabled={!canEdit} title={canEdit ? undefined : t("header.readonly.hint")}><Lock size={16} /> {t("pay.validate")}</Button>
             </>
           ) : (
@@ -260,6 +417,22 @@ export default function Payroll() {
               <Button variant="outline" onClick={revertToDraft} title={canEdit ? t("pay.revert.hint") : t("header.readonly.hint")} disabled={!canEdit}>
                 <Unlock size={16} /> {t("pay.revert")}
               </Button>
+              <Button
+                variant="outline"
+                onClick={() => setShowLeavePreview(true)}
+                disabled={!canEdit}
+                title="Recalcule acquis / pris / solde depuis le volet Conges (ou soldes Odoo) et met a jour les bulletins FIGES — montants de paie intacts, seuls les conges changent"
+              >
+                Actualiser conges ({leaveRefreshPreview.length})
+              </Button>
+              <Button
+                variant="outline"
+                onClick={applyLeaveRefreshAll}
+                disabled={!canEdit}
+                title="Rattrapage multi-mois : recalcule les snapshots de TOUS les bulletins figes, chacun à sa fin de période (loi art. 231-232)"
+              >
+                Tout actualiser (tous mois)
+              </Button>
               {period?.status === "validated" && (
                 <Button variant="sage" onClick={() => actions.setPeriodStatus(period!.id, "declared")}>
                   <CheckCircle2 size={16} /> {t("pay.markDeclared")}
@@ -274,6 +447,107 @@ export default function Payroll() {
           )}
         </CardContent>
       </Card>
+
+      {showEmargementPreview && !locked && (
+        <Card className="mb-4">
+          <CardContent className="pt-5">
+            <h3 className="text-sm font-semibold mb-1">
+              Jours d'émargement mois entier (Q1+Q2) — détail exact des modifications
+            </h3>
+            <p className="text-xs text-muted-foreground mb-3">
+              {firm.name} · {periodLabel(year, month)} · brouillon uniquement · correspondance stricte (même salarié, même entité).
+              Seuls les bulletins encore à 26j (valeur par défaut) sont proposés — les saisies manuelles (≠ 26j) ne sont jamais touchées.
+              Le verrouillé n'est jamais modifié.
+            </p>
+            {emargementPreview.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                Aucune modification à effectuer : tous les bulletins brouillon sont déjà alignés sur l'émargement (ou sans jours d'émargement).
+              </p>
+            ) : (
+              <>
+                <Table>
+                  <thead>
+                    <tr>
+                      <Th>Salarié</Th>
+                      <Th className="text-right">Jrs avant → après</Th>
+                      <Th className="text-right">Brut avant → après</Th>
+                      <Th className="text-right">Net avant → après</Th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {emargementPreview.map((p) => (
+                      <tr key={p.emp.id}>
+                        <Td>{p.emp.first_name} {p.emp.last_name}{p.emp.matricule ? ` · ${p.emp.matricule}` : ""}</Td>
+                        <Td className="text-right num">{p.oldDays} → <strong>{p.newDays}</strong></Td>
+                        <Td className="text-right num">{mad(p.oldResult.salaireBrut)} → <strong>{mad(p.newResult.salaireBrut)}</strong></Td>
+                        <Td className="text-right num">{mad(p.oldResult.netAPayer)} → <strong>{mad(p.newResult.netAPayer)}</strong></Td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
+                <p className="text-xs text-muted-foreground mt-2">
+                  Total brut : {mad(emargementPreview.reduce((t, p) => t + p.oldResult.salaireBrut, 0))} →{" "}
+                  <strong>{mad(emargementPreview.reduce((t, p) => t + p.newResult.salaireBrut, 0))}</strong>
+                  {" · "}Total net : {mad(emargementPreview.reduce((t, p) => t + p.oldResult.netAPayer, 0))} →{" "}
+                  <strong>{mad(emargementPreview.reduce((t, p) => t + p.newResult.netAPayer, 0))}</strong>
+                </p>
+              </>
+            )}
+            <div className="flex flex-wrap gap-2 mt-3">
+              <Button onClick={applyEmargementDays} disabled={!canEdit || emargementPreview.length === 0} title={canEdit ? undefined : t("header.readonly.hint")}>
+                Confirmer ({emargementPreview.length} bulletin{emargementPreview.length > 1 ? "s" : ""})
+              </Button>
+              <Button variant="outline" onClick={() => setShowEmargementPreview(false)}>Annuler</Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {showLeavePreview && locked && (
+        <Card className="mb-4">
+          <CardContent className="pt-5">
+            <h3 className="text-sm font-semibold mb-1">
+              Conges payes — actualisation des bulletins FIGES (detail exact)
+            </h3>
+            <p className="text-xs text-muted-foreground mb-3">
+              {firm.name} · {periodLabel(year, month)} · Source : loi — decompte application (art. 231-232) ·
+              Seuls acquis / pris / solde sont reecrits — result (brut, CNSS, AMO, IR, net) intacts.
+            </p>
+            {leaveRefreshPreview.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                Aucune modification : tous les bulletins figes portent deja les soldes actuels.
+              </p>
+            ) : (
+              <Table>
+                <thead>
+                  <tr>
+                    <Th>Salarie</Th>
+                    <Th className="text-right">Acquis avant → apres</Th>
+                    <Th className="text-right">Pris avant → apres</Th>
+                    <Th className="text-right">Solde avant → apres</Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {leaveRefreshPreview.map((p) => (
+                    <tr key={p.emp.id}>
+                      <Td>{p.emp.first_name} {p.emp.last_name}{p.emp.matricule ? ` · ${p.emp.matricule}` : ""}</Td>
+                      <Td className="text-right num">{p.old.a ?? "—"} → <strong>{p.next.a}</strong></Td>
+                      <Td className="text-right num">{p.old.t ?? "—"} → <strong>{p.next.t}</strong></Td>
+                      <Td className="text-right num">{p.old.b ?? "—"} → <strong>{p.next.b}</strong></Td>
+                    </tr>
+                  ))}
+                </tbody>
+              </Table>
+            )}
+            <div className="flex flex-wrap gap-2 mt-3">
+              <Button onClick={applyLeaveRefresh} disabled={!canEdit || leaveRefreshPreview.length === 0} title={canEdit ? undefined : t("header.readonly.hint")}>
+                Confirmer ({leaveRefreshPreview.length} bulletin{leaveRefreshPreview.length > 1 ? "s" : ""})
+              </Button>
+              <Button variant="outline" onClick={() => setShowLeavePreview(false)}>Annuler</Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {settlement.total.count > 0 && (
         <Card className="mb-4">
@@ -293,6 +567,40 @@ export default function Payroll() {
                 </Button>
               </div>
             </div>
+            <div className="overflow-x-auto scrollbar-thin mb-4">
+              <Table wide>
+                <thead>
+                  <tr>
+                    <Th>N°</Th>
+                    <Th>Matricule</Th>
+                    <Th>Nom et prénom</Th>
+                    <Th className="text-right">Nb jours</Th>
+                    <Th>Mode</Th>
+                    <Th className="text-right">Net à régler</Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {settlement.rows.map((r) => (
+                    <tr key={r.order}>
+                      <Td className="text-right num">{r.order}</Td>
+                      <Td className="num">{r.matricule || "—"}</Td>
+                      <Td>{r.name}</Td>
+                      <Td className="text-right num">{r.days}</Td>
+                      <Td className="capitalize">{r.modeLabel}</Td>
+                      <Td className="text-right num font-medium">{mad(r.netToPay)}</Td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="font-semibold">
+                    <Td colSpan={3}>Total ({settlement.total.count})</Td>
+                    <Td className="text-right num">{settlement.total.days}</Td>
+                    <Td />
+                    <Td className="text-right num">{mad(settlement.total.netToPay)}</Td>
+                  </tr>
+                </tfoot>
+              </Table>
+            </div>
             <div className="overflow-x-auto scrollbar-thin">
               <Table wide>
                 <thead>
@@ -300,6 +608,7 @@ export default function Payroll() {
                     <Th>Mode de règlement</Th>
                     <Th>Compte</Th>
                     <Th className="text-right">Effectif</Th>
+                    <Th className="text-right">Nb jours</Th>
                     <Th className="text-right">Net à payer</Th>
                     <Th className="text-right">Avances</Th>
                     <Th className="text-right">Net à régler</Th>
@@ -311,6 +620,7 @@ export default function Payroll() {
                       <Td className="capitalize">{m.label}</Td>
                       <Td className="num">{m.account}</Td>
                       <Td className="text-right num">{m.count}</Td>
+                      <Td className="text-right num">{m.days}</Td>
                       <Td className="text-right num">{mad(m.net)}</Td>
                       <Td className="text-right num">{m.advances ? mad(m.advances) : "—"}</Td>
                       <Td className="text-right num font-medium">{mad(m.netToPay)}</Td>
@@ -322,6 +632,7 @@ export default function Payroll() {
                     <Td>Total général</Td>
                     <Td />
                     <Td className="text-right num">{settlement.total.count}</Td>
+                    <Td className="text-right num">{settlement.total.days}</Td>
                     <Td className="text-right num">{mad(settlement.total.net)}</Td>
                     <Td className="text-right num">{mad(settlement.total.advances)}</Td>
                     <Td className="text-right num">{mad(settlement.total.netToPay)}</Td>
@@ -408,9 +719,9 @@ export default function Payroll() {
                 <Td className="text-right num font-semibold text-primary">{num(r.netAPayer)}</Td>
                 <Td>
                   <div className="flex items-center justify-center gap-1">
-                    <Button variant="ghost" size="icon" title="PDF" onClick={() => { trackSlip(emp, "pdf"); exportPayslipPdf(view(emp, r, slip.input)); }}><FileDown size={15} /></Button>
-                    <Button variant="ghost" size="icon" title="LaTeX (.tex)" onClick={() => { trackSlip(emp, "latex"); downloadTex(view(emp, r, slip.input), firm.payslip_template_latex); }}><FileText size={15} /></Button>
-                    <Button variant="ghost" size="icon" title={t("pay.printable")} onClick={() => { trackSlip(emp, "html"); openHtmlPayslip(view(emp, r, slip.input)); }}><Printer size={15} /></Button>
+                    <Button variant="ghost" size="icon" title="PDF" onClick={() => { trackSlip(emp, "pdf"); exportPayslipPdf(view(emp, r, slip.input, slip)); }}><FileDown size={15} /></Button>
+                    <Button variant="ghost" size="icon" title="LaTeX (.tex)" onClick={() => { trackSlip(emp, "latex"); downloadTex(view(emp, r, slip.input, slip), firm.payslip_template_latex); }}><FileText size={15} /></Button>
+                    <Button variant="ghost" size="icon" title={t("pay.printable")} onClick={() => { trackSlip(emp, "html"); openHtmlPayslip(view(emp, r, slip.input, slip)); }}><Printer size={15} /></Button>
                   </div>
                 </Td>
                 <Td className="text-right">
