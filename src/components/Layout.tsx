@@ -24,6 +24,7 @@ import { Select } from "@/components/ui/kit";
 import { canAccess, logout, ROLE_LABELS, useSession } from "@/lib/auth";
 import { cn } from "@/lib/cn";
 import { useLang, useT, toggleLang, type TKey } from "@/lib/i18n";
+import Watermark from "@/components/Watermark";
 
 type NavItem = { to: string; labelKey: TKey; icon: React.ComponentType<TileIconProps> };
 const NAV_GROUPS: { labelKey: TKey; items: NavItem[] }[] = [
@@ -288,6 +289,7 @@ export default function Layout() {
           <Outlet />
         </main>
       </div>
+      <Watermark />
     </div>
   );
 }

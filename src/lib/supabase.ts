@@ -29,13 +29,19 @@ const DEFAULT_WORKSPACE = "belkora";
 const TABLE = "app_state";
 
 /**
- * AUCUN projet par défaut. L'ancien hôte intégré ne résout plus en DNS (NXDOMAIN
- * constaté le 16/10/2026 : projet supprimé côté Supabase) et affichait une erreur
- * de synchronisation sur tous les postes. Sans configuration explicite (saisie
- * Paramètres ou variables d'environnement Vercel), l'app reste 100 % locale —
- * sans erreur affichée. La clé « anon » reste publique par conception (RLS).
+ * Backend Supabase PAR DÉFAUT (projet actif vérifié). La clé « anon » est publique par
+ * conception : la protection réelle vient des politiques RLS (ligne unique `belkora`).
+ * Une saisie manuelle dans Paramètres (localStorage `gca-supabase`) reste prioritaire.
  */
-const DEFAULT_CONFIG: SupabaseConfig | null = null;
+const DEFAULT_CONFIG: SupabaseConfig | null = {
+  url: "https://dgjpahwcafxeiskihsuk.supabase.co",
+  anonKey:
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRnanBhaHdjYWZ4ZWlza2loc3VrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM0MTc1MDYsImV4cCI6MjA4ODk5MzUwNn0.ZwLnA7_Y95SbV-AWAFzOFQKYXrT9H8NbA3fZmB2DPfw",
+  workspace: DEFAULT_WORKSPACE,
+};
+
+/** Ancien projet Supabase supprimé (NXDOMAIN) : une config locale pointant dessus est ignorée. */
+const LEGACY_DEAD_HOST = "cbpubcbdryfhwwktrygo.supabase.co";
 
 /** Normalise une URL de projet : espaces et barres finales en moins (source d'échecs silencieux). */
 export function normalizeSupabaseUrl(url: string): string {
@@ -61,9 +67,13 @@ export function getSupabaseConfig(): SupabaseConfig | null {
     const raw = localStorage.getItem(CONFIG_KEY);
     if (raw) {
       const cfg = JSON.parse(raw) as SupabaseConfig;
-      if (cfg.url && cfg.anonKey) {
-        return { workspace: DEFAULT_WORKSPACE, ...cfg, url: normalizeSupabaseUrl(cfg.url) };
+      const url = normalizeSupabaseUrl(cfg.url ?? "");
+      if (cfg.anonKey && url && !url.includes(LEGACY_DEAD_HOST)) {
+        return { workspace: DEFAULT_WORKSPACE, ...cfg, url };
       }
+      // Configuration locale périmée (ancien projet mort) : on la purge pour laisser
+      // le backend par défaut reprendre la main.
+      if (url.includes(LEGACY_DEAD_HOST)) localStorage.removeItem(CONFIG_KEY);
     }
   } catch {
     /* ignore */
@@ -266,13 +276,28 @@ create table if not exists public.app_state (
   updated_at timestamptz not null default now()
 );
 
--- RLS activée. Outil interne mono-espace : on autorise la clé anon à lire/écrire la ligne.
+-- RLS activée. Seule la ligne de l'espace de travail « belkora » est lisible/écrite.
 alter table public.app_state enable row level security;
+
+grant select, insert, update, delete on public.app_state to anon, authenticated;
 
 drop policy if exists "app_state_read" on public.app_state;
 create policy "app_state_read" on public.app_state
-  for select using (true);
+  for select using (id = 'belkora');
 
 drop policy if exists "app_state_write" on public.app_state;
 create policy "app_state_write" on public.app_state
-  for all using (true) with check (true);`;
+  for all using (id = 'belkora') with check (id = 'belkora');
+
+create or replace function public.app_state_touch_updated_at()
+returns trigger language plpgsql as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+drop trigger if exists app_state_touch on public.app_state;
+create trigger app_state_touch
+  before insert or update on public.app_state
+  for each row execute function public.app_state_touch_updated_at();`;

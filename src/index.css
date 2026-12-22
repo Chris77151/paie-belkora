@@ -194,3 +194,27 @@ html[dir="rtl"] .ml-auto { margin-left: 0; margin-right: auto; }
 /* Les identifiants techniques, montants et codes restent lus en LTR. */
 html[dir="rtl"] .tabular-nums,
 html[dir="rtl"] [dir="ltr"] { direction: ltr; unicode-bidi: isolate; }
+
+/* Bouclier anti-copie / anti-clonage (complète src/lib/protection.ts).
+   Les champs de saisie et les zones [data-allow-copy] restent sélectionnables. */
+#root {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+#root input,
+#root textarea,
+#root select,
+#root [contenteditable="true"],
+#root [data-allow-copy] {
+  -webkit-user-select: text;
+  user-select: text;
+}
+#root img,
+#root svg {
+  -webkit-user-drag: none;
+  user-drag: none;
+}
+@media print {
+  [data-watermark] { opacity: 0.12 !important; }
+}
